@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   windows:
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 45
     steps:
       - name: Check out source
@@ -27,7 +27,7 @@ jobs:
       - name: Install LLVM and Clang
         uses: KyleMayes/install-llvm-action@v2
         with:
-          version: "18.1.8"
+          version: "20.1.8"
           directory: ${{ runner.temp }}/llvm
 
       - name: Set up MSVC x64
