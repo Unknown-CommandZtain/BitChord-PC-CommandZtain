@@ -10,3 +10,9 @@ server/.wrangler/
 server/node_modules/
 .playwright-cli/
 target-bisect/
+
+# Local installer artifacts and downloaded WiX/FFmpeg tools
+/installer/stage/
+/installer/cache/
+/installer/.wix-tools/
+/dist/

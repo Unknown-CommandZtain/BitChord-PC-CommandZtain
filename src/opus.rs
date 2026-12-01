@@ -71,18 +71,28 @@ impl OpusSource {
     pub fn new(reader: StreamReader, len: u64, duration_ms: u64) -> anyhow::Result<Self> {
         let mss = MediaSourceStream::new(Box::new(Media { reader, len }), Default::default());
         let format = MkvReader::try_new(mss, &FormatOptions::default())?;
-        let track = format.tracks().iter().find(|t| t.codec_params.codec == CODEC_TYPE_OPUS).ok_or_else(|| anyhow::anyhow!("no Opus track"))?;
+        let track = format
+            .tracks()
+            .iter()
+            .find(|t| t.codec_params.codec == CODEC_TYPE_OPUS)
+            .ok_or_else(|| anyhow::anyhow!("no Opus track"))?;
         // OpusHead (RFC 7845 §5.1): channel count at byte 9, pre-skip at 10-11.
         let head = track.codec_params.extra_data.as_deref().unwrap_or_default();
         let channels = head.get(9).map_or(2, |&c| c as u16);
-        anyhow::ensure!(matches!(channels, 1 | 2), "{channels}-channel Opus isn't supported");
-        let pre_skip = head.get(10..12).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]) as usize);
+        anyhow::ensure!(
+            matches!(channels, 1 | 2),
+            "{channels}-channel Opus isn't supported"
+        );
+        let pre_skip = head
+            .get(10..12)
+            .map_or(0, |b| u16::from_le_bytes([b[0], b[1]]) as usize);
         let (track, time_base) = (track.id, track.codec_params.time_base);
         Ok(Self {
             format,
             track,
             time_base,
-            decoder: OpusDecoder::new(RATE as i32, channels as usize).map_err(|e| anyhow::anyhow!("opus: {e:?}"))?,
+            decoder: OpusDecoder::new(RATE as i32, channels as usize)
+                .map_err(|e| anyhow::anyhow!("opus: {e:?}"))?,
             channels,
             buf: Vec::new(),
             pos: 0,
@@ -150,8 +160,14 @@ impl rodio::Source for OpusSource {
     }
     fn try_seek(&mut self, pos: Duration) -> Result<(), rodio::source::SeekError> {
         let from = pos.saturating_sub(PREROLL);
-        let to = SeekTo::Time { time: Time::from(from.as_secs_f64()), track_id: Some(self.track) };
-        let seeked = self.format.seek(SeekMode::Accurate, to).map_err(|e| rodio::source::SeekError::Other(Arc::new(e)))?;
+        let to = SeekTo::Time {
+            time: Time::from(from.as_secs_f64()),
+            track_id: Some(self.track),
+        };
+        let seeked = self
+            .format
+            .seek(SeekMode::Accurate, to)
+            .map_err(|e| rodio::source::SeekError::Other(Arc::new(e)))?;
         // The packet it landed on starts at or before `from`: drop up to `pos`.
         let at = self.time_base.map_or(from.as_secs_f64(), |tb| {
             let t = tb.calc_time(seeked.actual_ts);
@@ -213,20 +229,57 @@ mod tests {
         let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-opus-test"));
         let vd = api.visitor_data(false).await.unwrap();
         let http = reqwest::Client::new();
-        let s = crate::innertube::audio_stream(&http, "zuO2fClon98", &vd, true).await.unwrap();
-        let shared = crate::stream::Shared::new(s.size, s.duration_ms, s.loudness_db, crate::stream::Format::from_opus(s.opus), None, false);
-        crate::stream::download(http.clone(), s.url, crate::innertube::UA.to_owned(), shared.clone(), None, crate::stream::Ranging::Query).await;
+        let s = crate::innertube::audio_stream(&http, "zuO2fClon98", &vd, true)
+            .await
+            .unwrap();
+        let shared = crate::stream::Shared::new(
+            s.size,
+            s.duration_ms,
+            s.loudness_db,
+            crate::stream::Format::from_opus(s.opus),
+            None,
+            false,
+        );
+        crate::stream::download(
+            http.clone(),
+            s.url,
+            crate::innertube::UA.to_owned(),
+            shared.clone(),
+            None,
+            crate::stream::Ranging::Query,
+        )
+        .await;
         let opus = crate::stream::decoder(shared, true).unwrap();
         assert_eq!(opus.sample_rate().get(), 48_000);
         let (tx, rx) = rodio::queue::queue(false);
-        tx.append(Head { inner: opus, left: 48_000 * 2 });
+        tx.append(Head {
+            inner: opus,
+            left: 48_000 * 2,
+        });
         // One second of 44.1 kHz stereo, all ones so it can be told apart from the song.
-        let one_sec = rodio::buffer::SamplesBuffer::new(std::num::NonZero::new(2).unwrap(), std::num::NonZero::new(44_100).unwrap(), vec![1.0f32; 44_100 * 2]);
+        let one_sec = rodio::buffer::SamplesBuffer::new(
+            std::num::NonZero::new(2).unwrap(),
+            std::num::NonZero::new(44_100).unwrap(),
+            vec![1.0f32; 44_100 * 2],
+        );
         tx.append(one_sec);
-        let out: Vec<f32> = rodio::source::UniformSourceIterator::new(rx, std::num::NonZero::new(2).unwrap(), std::num::NonZero::new(48_000).unwrap()).collect();
-        let second = out.iter().skip(48_000 * 2).filter(|&&x| (x - 1.0).abs() < 1e-3).count() / 2;
+        let out: Vec<f32> = rodio::source::UniformSourceIterator::new(
+            rx,
+            std::num::NonZero::new(2).unwrap(),
+            std::num::NonZero::new(48_000).unwrap(),
+        )
+        .collect();
+        let second = out
+            .iter()
+            .skip(48_000 * 2)
+            .filter(|&&x| (x - 1.0).abs() < 1e-3)
+            .count()
+            / 2;
         println!("44.1 kHz second came out as {second} frames at 48 kHz");
-        assert!((second as i64 - 48_000).abs() < 200, "played at the wrong rate: {second} frames, not 48000");
+        assert!(
+            (second as i64 - 48_000).abs() < 200,
+            "played at the wrong rate: {second} frames, not 48000"
+        );
     }
 
     /// Signed out: plays a song's Opus stream end to end and seeks in it, against its AAC stream.
@@ -239,10 +292,27 @@ mod tests {
         let http = reqwest::Client::new();
         for id in ["zuO2fClon98", "N48TFWsBA-k"] {
             for opus in [true, false] {
-                let s = crate::innertube::audio_stream(&http, id, &vd, opus).await.unwrap();
+                let s = crate::innertube::audio_stream(&http, id, &vd, opus)
+                    .await
+                    .unwrap();
                 assert_eq!(s.opus, opus);
-                let shared = crate::stream::Shared::new(s.size, s.duration_ms, s.loudness_db, crate::stream::Format::from_opus(s.opus), None, false);
-                crate::stream::download(http.clone(), s.url, crate::innertube::UA.to_owned(), shared.clone(), None, crate::stream::Ranging::Query).await;
+                let shared = crate::stream::Shared::new(
+                    s.size,
+                    s.duration_ms,
+                    s.loudness_db,
+                    crate::stream::Format::from_opus(s.opus),
+                    None,
+                    false,
+                );
+                crate::stream::download(
+                    http.clone(),
+                    s.url,
+                    crate::innertube::UA.to_owned(),
+                    shared.clone(),
+                    None,
+                    crate::stream::Ranging::Query,
+                )
+                .await;
                 assert!(shared.error().is_none(), "{:?}", shared.error());
                 let mut d = crate::stream::decoder(shared.clone(), true).unwrap();
                 let (ch, rate) = (d.channels().get() as usize, d.sample_rate().get() as usize);
@@ -261,14 +331,23 @@ mod tests {
                     (sq / n as f64).sqrt(),
                     t.elapsed()
                 );
-                assert!((secs - s.duration_ms as f64 / 1000.0).abs() < 0.5, "length off");
+                assert!(
+                    (secs - s.duration_ms as f64 / 1000.0).abs() < 0.5,
+                    "length off"
+                );
                 // Seek to the middle: what's left should be the second half.
                 let mut d = crate::stream::decoder(shared, true).unwrap();
                 let half = Duration::from_millis(s.duration_ms / 2);
                 d.try_seek(half).unwrap();
                 let left = d.count() as f64 / (ch * rate) as f64;
-                println!("    after seeking to {:.2} s: {left:.2} s left", half.as_secs_f64());
-                assert!((left - (s.duration_ms as f64 / 1000.0 - half.as_secs_f64())).abs() < 0.5, "seek off");
+                println!(
+                    "    after seeking to {:.2} s: {left:.2} s left",
+                    half.as_secs_f64()
+                );
+                assert!(
+                    (left - (s.duration_ms as f64 / 1000.0 - half.as_secs_f64())).abs() < 0.5,
+                    "seek off"
+                );
             }
         }
     }

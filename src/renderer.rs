@@ -33,37 +33,60 @@ pub fn active() -> Renderer {
 }
 
 pub fn load(data_dir: &Path) -> Renderer {
-    match std::fs::read_to_string(data_dir.join("renderer")).unwrap_or_default().trim() {
+    match std::fs::read_to_string(data_dir.join("renderer"))
+        .unwrap_or_default()
+        .trim()
+    {
         "wgpu" => Renderer::Wgpu,
         _ => Renderer::OpenGl,
     }
 }
 
 pub fn save(data_dir: &Path, r: Renderer) -> std::io::Result<()> {
-    std::fs::write(data_dir.join("renderer"), if r == Renderer::Wgpu { "wgpu" } else { "opengl" })
+    std::fs::write(
+        data_dir.join("renderer"),
+        if r == Renderer::Wgpu {
+            "wgpu"
+        } else {
+            "opengl"
+        },
+    )
 }
 
 /// The API wgpu draws through here.
 pub fn api_name() -> &'static str {
-    if cfg!(target_os = "macos") { "Metal" } else { "Vulkan" }
+    if cfg!(target_os = "macos") {
+        "Metal"
+    } else {
+        "Vulkan"
+    }
 }
 
 pub fn backends() -> wgpu::Backends {
-    if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN }
+    if cfg!(target_os = "macos") {
+        wgpu::Backends::METAL
+    } else {
+        wgpu::Backends::VULKAN
+    }
 }
 
 /// eframe's wgpu settings: only [`backends`], so "Vulkan" never quietly means DX12 or GL.
 pub fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
     let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends = backends();
-    eframe::egui_wgpu::WgpuConfiguration { wgpu_setup: eframe::egui_wgpu::WgpuSetup::CreateNew(setup), ..Default::default() }
+    eframe::egui_wgpu::WgpuConfiguration {
+        wgpu_setup: eframe::egui_wgpu::WgpuSetup::CreateNew(setup),
+        ..Default::default()
+    }
 }
 
 fn available() -> bool {
     let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
     desc.backends = backends();
     let instance = wgpu::Instance::new(desc);
-    let Ok(rt) = tokio::runtime::Builder::new_current_thread().build() else { return false };
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread().build() else {
+        return false;
+    };
     let adapter = rt.block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()));
     adapter.is_ok()
 }

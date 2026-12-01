@@ -149,7 +149,10 @@ pub struct Job {
 
 impl Job {
     pub fn searched(&self) -> usize {
-        self.results.iter().filter(|r| **r != Search::Pending).count()
+        self.results
+            .iter()
+            .filter(|r| **r != Search::Pending)
+            .count()
     }
 
     pub fn count(&self, f: impl Fn(&Search) -> bool) -> usize {
@@ -185,7 +188,10 @@ pub enum Account {
     Unknown,
     SignedOut,
     Loading,
-    SignedIn { name: String, library: Vec<spotify::Entry> },
+    SignedIn {
+        name: String,
+        library: Vec<spotify::Entry>,
+    },
     Failed(String),
 }
 
@@ -244,7 +250,11 @@ impl Transfer {
     pub fn new(data_dir: &Path, wake: Arc<dyn Fn() + Send + Sync>) -> Arc<Self> {
         let this = Arc::new(Self {
             job: Mutex::new(None),
-            account: Mutex::new(if crate::vault::get(VAULT, data_dir).is_some() { Account::Unknown } else { Account::SignedOut }),
+            account: Mutex::new(if crate::vault::get(VAULT, data_dir).is_some() {
+                Account::Unknown
+            } else {
+                Account::SignedOut
+            }),
             lookup: Mutex::new(None),
             resumable: Mutex::new(None),
             signing_in: AtomicBool::new(false),
@@ -264,9 +274,17 @@ impl Transfer {
     }
 
     fn find_resumable(&self) -> Option<Resumable> {
-        let newest = std::fs::read_dir(self.dir()).ok()?.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")).max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())?;
+        let newest = std::fs::read_dir(self.dir())
+            .ok()?
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+            .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())?;
         let s: Saved = serde_json::from_slice(&std::fs::read(newest.path()).ok()?).ok()?;
-        let source = if s.key == "liked" { Source::Liked } else { Source::Playlist(s.key.clone()) };
+        let source = if s.key == "liked" {
+            Source::Liked
+        } else {
+            Source::Playlist(s.key.clone())
+        };
         Some(Resumable {
             source,
             name: s.name,
@@ -281,7 +299,11 @@ impl Transfer {
     }
 
     pub fn running(&self) -> bool {
-        self.job.lock().unwrap().as_ref().is_some_and(|j| j.phase.running())
+        self.job
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|j| j.phase.running())
     }
 
     /// Sign the Spotify side in or out; `None` signs out.
@@ -289,7 +311,8 @@ impl Transfer {
         match sp_dc {
             Some(c) => {
                 if let Err(e) = crate::vault::set(VAULT, &self.data_dir, c.as_bytes()) {
-                    *self.account.lock().unwrap() = Account::Failed(format!("Couldn't save the Spotify sign-in: {e}"));
+                    *self.account.lock().unwrap() =
+                        Account::Failed(format!("Couldn't save the Spotify sign-in: {e}"));
                     return;
                 }
                 self.load_account(rt);
@@ -332,7 +355,10 @@ impl Transfer {
                 return; // signed out or in again meanwhile
             }
             *account = match res {
-                Ok(a) => Account::SignedIn { name: a.name, library: a.library },
+                Ok(a) => Account::SignedIn {
+                    name: a.name,
+                    library: a.library,
+                },
                 Err(e) if e.is::<spotify::SignedOut>() => {
                     crate::vault::delete(VAULT, &this.data_dir);
                     Account::Failed(e.to_string())
@@ -370,7 +396,13 @@ impl Transfer {
                 }
             };
             if source == Source::Liked {
-                let entry = spotify::Entry { source, name: "Liked Songs".into(), owner: String::new(), count: None, art: None };
+                let entry = spotify::Entry {
+                    source,
+                    name: "Liked Songs".into(),
+                    owner: String::new(),
+                    count: None,
+                    art: None,
+                };
                 *slot = Some((link, Some(Ok(entry))));
                 return;
             }
@@ -379,8 +411,11 @@ impl Transfer {
         let this = self.clone();
         rt.spawn(async move {
             let res = async {
-                let Source::Playlist(id) = Source::parse(&link)? else { unreachable!() };
-                let client = spotify::Client::connect(this.cookie().as_deref(), &this.data_dir).await?;
+                let Source::Playlist(id) = Source::parse(&link)? else {
+                    unreachable!()
+                };
+                let client =
+                    spotify::Client::connect(this.cookie().as_deref(), &this.data_dir).await?;
                 client.playlist_info(&id).await
             }
             .await
@@ -431,8 +466,12 @@ impl Transfer {
     pub fn decide_with(&self, doubt: usize, track: YtTrack) {
         {
             let mut guard = self.job.lock().unwrap();
-            let Some(job) = guard.as_mut().filter(|j| j.phase == Phase::Review) else { return };
-            let Some(d) = job.doubts.get_mut(doubt) else { return };
+            let Some(job) = guard.as_mut().filter(|j| j.phase == Phase::Review) else {
+                return;
+            };
+            let Some(d) = job.doubts.get_mut(doubt) else {
+                return;
+            };
             let k = match d.candidates.iter().position(|c| c.id == track.id) {
                 Some(k) => k,
                 None => {
@@ -454,14 +493,24 @@ impl Transfer {
     /// Open a song that matched for a change: it joins the review (its current match is
     /// kept unless another is picked) and its alternatives are searched. Returns its place
     /// in the review.
-    pub fn edit_match(self: &Arc<Self>, rt: &crate::backend::Backend, index: usize) -> Option<usize> {
+    pub fn edit_match(
+        self: &Arc<Self>,
+        rt: &crate::backend::Backend,
+        index: usize,
+    ) -> Option<usize> {
         let track = {
             let mut guard = self.job.lock().unwrap();
             let job = guard.as_mut()?;
             if let Some(k) = job.doubts.iter().position(|d| d.index == index) {
                 return Some(k);
             }
-            job.doubts.push(Doubt { index, candidates: Vec::new(), videos: Vec::new(), decision: None, loading: true });
+            job.doubts.push(Doubt {
+                index,
+                candidates: Vec::new(),
+                videos: Vec::new(),
+                decision: None,
+                loading: true,
+            });
             job.tracks.get(index)?.clone()
         };
         let (this, api) = (self.clone(), rt.api());
@@ -490,7 +539,13 @@ impl Transfer {
 
     /// Start a transfer; `resume` picks up the saved progress for the same source and
     /// destination, otherwise it starts over.
-    pub fn start(self: &Arc<Self>, rt: &crate::backend::Backend, source: Source, dest: Dest, resume: bool) {
+    pub fn start(
+        self: &Arc<Self>,
+        rt: &crate::backend::Backend,
+        source: Source,
+        dest: Dest,
+        resume: bool,
+    ) {
         if self.running() {
             return;
         }
@@ -597,7 +652,8 @@ impl Transfer {
 
     fn load_saved(&self, source: &Source) -> Option<Saved> {
         let s: Saved = serde_json::from_slice(&std::fs::read(self.path(source)).ok()?).ok()?;
-        (s.version == SAVED_VERSION && s.key == source.key() && s.results.len() == s.tracks.len()).then_some(s)
+        (s.version == SAVED_VERSION && s.key == source.key() && s.results.len() == s.tracks.len())
+            .then_some(s)
     }
 
     fn with_job<R>(&self, f: impl FnOnce(&mut Job) -> R) -> R {
@@ -611,7 +667,13 @@ impl Transfer {
                 bail!("cancelled");
             }
             // The rest would go to another account or channel than the part done.
-            if self.pinned.lock().unwrap().as_ref().is_some_and(|(api, epoch)| api.epoch() != *epoch) {
+            if self
+                .pinned
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|(api, epoch)| api.epoch() != *epoch)
+            {
                 bail!("Stopped: the YouTube Music account or channel changed");
             }
             if !self.with_job(|j| j.paused) {
@@ -642,7 +704,10 @@ impl Transfer {
             None => {
                 let t = Instant::now();
                 let cookie = self.cookie();
-                anyhow::ensure!(cookie.is_some() || source != Source::Liked, "Sign in to Spotify to copy your Liked Songs");
+                anyhow::ensure!(
+                    cookie.is_some() || source != Source::Liked,
+                    "Sign in to Spotify to copy your Liked Songs"
+                );
                 let client = spotify::Client::connect(cookie.as_deref(), &self.data_dir).await?;
                 let progress = |done: usize, total: usize| {
                     self.with_job(|j| j.read = (done, total));
@@ -654,7 +719,10 @@ impl Transfer {
                 };
                 let mut playlist = playlist;
                 // Dev hook: YTM_TRANSFER_LIMIT=<n> keeps the first n songs.
-                if let Some(n) = std::env::var("YTM_TRANSFER_LIMIT").ok().and_then(|n| n.parse().ok()) {
+                if let Some(n) = std::env::var("YTM_TRANSFER_LIMIT")
+                    .ok()
+                    .and_then(|n| n.parse().ok())
+                {
                     playlist.tracks.truncate(n);
                 }
                 self.with_job(|j| {
@@ -681,7 +749,10 @@ impl Transfer {
             }
         }
         let pending = self.with_job(|j| j.count(|r| *r == Search::Pending));
-        anyhow::ensure!(pending == 0, "{pending} songs couldn't be searched (no connection, or YouTube Music is limiting requests)");
+        anyhow::ensure!(
+            pending == 0,
+            "{pending} songs couldn't be searched (no connection, or YouTube Music is limiting requests)"
+        );
 
         // ---- search the doubtful songs again, with videos, for the review
         let doubtful: Vec<usize> = self.with_job(|j| {
@@ -689,20 +760,24 @@ impl Transfer {
             if j.reviewed {
                 return Vec::new();
             }
-            (0..j.results.len()).filter(|&i| matches!(j.results[i], Search::Unsure(_) | Search::Missing)).collect()
+            (0..j.results.len())
+                .filter(|&i| matches!(j.results[i], Search::Unsure(_) | Search::Missing))
+                .collect()
         });
         self.wake();
-        let tracks: Vec<Track> = self.with_job(|j| doubtful.iter().map(|&i| j.tracks[i].clone()).collect());
-        let mut found: Vec<(usize, Vec<(YtTrack, bool)>)> = stream::iter(doubtful.iter().copied().zip(tracks))
-            .map(|(i, t)| async move {
-                if self.checkpoint().await.is_err() {
-                    return (i, Vec::new());
-                }
-                (i, candidates(api, &t).await.unwrap_or_default())
-            })
-            .buffer_unordered(CONCURRENCY)
-            .collect()
-            .await;
+        let tracks: Vec<Track> =
+            self.with_job(|j| doubtful.iter().map(|&i| j.tracks[i].clone()).collect());
+        let mut found: Vec<(usize, Vec<(YtTrack, bool)>)> =
+            stream::iter(doubtful.iter().copied().zip(tracks))
+                .map(|(i, t)| async move {
+                    if self.checkpoint().await.is_err() {
+                        return (i, Vec::new());
+                    }
+                    (i, candidates(api, &t).await.unwrap_or_default())
+                })
+                .buffer_unordered(CONCURRENCY)
+                .collect()
+                .await;
         self.checkpoint().await?;
         found.sort_by_key(|(i, _)| *i);
         self.with_job(|j| {
@@ -710,18 +785,31 @@ impl Transfer {
                 // YouTube's results vary between searches, so the second one often has the exact song,
                 // or at least a likelier pick than the first.
                 let t = &j.tracks[i];
-                let songs: Vec<YtTrack> = cands.iter().filter(|(_, video)| !video).map(|(h, _)| h.clone()).collect();
+                let songs: Vec<YtTrack> = cands
+                    .iter()
+                    .filter(|(_, video)| !video)
+                    .map(|(h, _)| h.clone())
+                    .collect();
                 if let Some((hit, sure)) = best(&songs, t) {
                     if sure {
                         j.results[i] = Search::Found(hit);
                         continue;
                     }
-                    if j.results[i].track().is_none_or(|cur| score(&hit, t) > score(cur, t)) {
+                    if j.results[i]
+                        .track()
+                        .is_none_or(|cur| score(&hit, t) > score(cur, t))
+                    {
                         j.results[i] = Search::Unsure(hit);
                     }
                 }
                 let (candidates, videos) = cands.into_iter().unzip();
-                j.doubts.push(Doubt { index: i, candidates, videos, decision: None, loading: false });
+                j.doubts.push(Doubt {
+                    index: i,
+                    candidates,
+                    videos,
+                    decision: None,
+                    loading: false,
+                });
             }
         });
         self.save();
@@ -737,7 +825,9 @@ impl Transfer {
             self.with_job(|j| {
                 for d in std::mem::take(&mut j.doubts) {
                     match d.decision {
-                        Some(Decision::Pick(k)) if k < d.candidates.len() => j.results[d.index] = Search::Found(d.candidates[k].clone()),
+                        Some(Decision::Pick(k)) if k < d.candidates.len() => {
+                            j.results[d.index] = Search::Found(d.candidates[k].clone())
+                        }
                         Some(Decision::Skip) => j.results[d.index] = Search::Skipped,
                         _ => {}
                     }
@@ -755,10 +845,23 @@ impl Transfer {
                 j.dest = Dest::Playlist(format!("{} from Spotify", j.name));
             }
             let mut seen = HashSet::new();
-            let ids: Vec<String> = j.results.iter().filter_map(Search::track).filter(|t| seen.insert(t.id.clone())).map(|t| t.id.clone()).collect();
-            (ids, j.results.iter().filter(|r| r.track().is_some()).count(), j.dest.clone())
+            let ids: Vec<String> = j
+                .results
+                .iter()
+                .filter_map(Search::track)
+                .filter(|t| seen.insert(t.id.clone()))
+                .map(|t| t.id.clone())
+                .collect();
+            (
+                ids,
+                j.results.iter().filter(|r| r.track().is_some()).count(),
+                j.dest.clone(),
+            )
         });
-        anyhow::ensure!(!ids.is_empty(), "None of the songs were found on YouTube Music");
+        anyhow::ensure!(
+            !ids.is_empty(),
+            "None of the songs were found on YouTube Music"
+        );
         let duplicates = picked - ids.len();
         // Dev hook: YTM_TRANSFER_DRY=1 does everything but add the songs.
         let dry = std::env::var_os("YTM_TRANSFER_DRY").is_some();
@@ -770,8 +873,18 @@ impl Transfer {
 
         let elapsed = self.with_job(|j| j.started.elapsed());
         self.with_job(|j| {
-            let added = if dest == Dest::Liked && !dry { j.liked } else { ids.len() };
-            j.summary = Some(Summary { added, duplicates, already, playlists, elapsed });
+            let added = if dest == Dest::Liked && !dry {
+                j.liked
+            } else {
+                ids.len()
+            };
+            j.summary = Some(Summary {
+                added,
+                duplicates,
+                already,
+                playlists,
+                elapsed,
+            });
             j.phase = Phase::Done;
         });
         self.forget(&source);
@@ -781,7 +894,10 @@ impl Transfer {
     /// One pass over the pending songs; returns how many are still pending (failed).
     async fn search_pass(&self, api: &Api) -> Result<usize> {
         let todo: Vec<(usize, Track)> = self.with_job(|j| {
-            let todo: Vec<(usize, Track)> = (0..j.tracks.len()).filter(|&i| j.results[i] == Search::Pending).map(|i| (i, j.tracks[i].clone())).collect();
+            let todo: Vec<(usize, Track)> = (0..j.tracks.len())
+                .filter(|&i| j.results[i] == Search::Pending)
+                .map(|i| (i, j.tracks[i].clone()))
+                .collect();
             j.search_started = Some((Instant::now(), todo.len()));
             todo
         });
@@ -800,7 +916,11 @@ impl Transfer {
                 Ok(Some((t, true))) => Search::Found(t),
                 Ok(Some((t, false))) => Search::Unsure(t),
                 Ok(None) => Search::Missing,
-                Err(e) if signed_out(&e) => return Err(e.context("YouTube Music signed you out; sign in again and try again")),
+                Err(e) if signed_out(&e) => {
+                    return Err(
+                        e.context("YouTube Music signed you out; sign in again and try again")
+                    );
+                }
                 Err(e) => {
                     log::debug!("transfer search: {e:#}");
                     failed += 1;
@@ -826,7 +946,12 @@ impl Transfer {
     /// Create the playlist (parts of 5,000 for longer lists) and add the songs a batch at
     /// a time. Progress is saved after each step, so a retry never makes a second
     /// playlist or adds a batch twice.
-    async fn create_playlists(&self, api: &Api, title: &str, ids: &[String]) -> Result<Vec<String>> {
+    async fn create_playlists(
+        &self,
+        api: &Api,
+        title: &str,
+        ids: &[String],
+    ) -> Result<Vec<String>> {
         const BATCH: usize = 200;
         let parts: Vec<&[String]> = ids.chunks(PLAYLIST_MAX).collect();
         self.with_job(|j| j.saving = (j.added.min(ids.len()), ids.len()));
@@ -836,10 +961,16 @@ impl Transfer {
                 Some(id) => id,
                 None => {
                     self.checkpoint().await?;
-                    let part_title = if parts.len() > 1 { format!("{title} ({})", n + 1) } else { title.to_owned() };
+                    let part_title = if parts.len() > 1 {
+                        format!("{title} ({})", n + 1)
+                    } else {
+                        title.to_owned()
+                    };
                     let first = &part[..part.len().min(BATCH)];
                     // Not retried here: one that timed out may still have made the playlist.
-                    let id = ytm::create_playlist_with(api, &part_title, first).await.context("Creating the playlist failed")?;
+                    let id = ytm::create_playlist_with(api, &part_title, first)
+                        .await
+                        .context("Creating the playlist failed")?;
                     self.with_job(|j| {
                         j.created.push(id.clone());
                         j.added = base + first.len();
@@ -851,14 +982,18 @@ impl Transfer {
                 }
             };
             loop {
-                let done = self.with_job(|j| j.added.saturating_sub(base)).min(part.len());
+                let done = self
+                    .with_job(|j| j.added.saturating_sub(base))
+                    .min(part.len());
                 if done == part.len() {
                     break;
                 }
                 self.checkpoint().await?;
                 let batch = &part[done..(done + BATCH).min(part.len())];
                 // Adding skips songs already in the playlist, so a repeated batch is harmless.
-                retry(|| ytm::add_videos(api, &id, batch)).await.context("Adding songs to the playlist failed")?;
+                retry(|| ytm::add_videos(api, &id, batch))
+                    .await
+                    .context("Adding songs to the playlist failed")?;
                 self.with_job(|j| {
                     j.added = base + done + batch.len();
                     j.saving.0 = j.added;
@@ -886,12 +1021,25 @@ impl Transfer {
             }
         };
         let read_liked = || async {
-            let lm = retry(|| ytm::playlist(api, "LM", true, Some(20_000))).await.context("Reading your Liked Music failed")?;
-            anyhow::Ok(lm.tracks.into_iter().map(|t| t.id).collect::<HashSet<String>>())
+            let lm = retry(|| ytm::playlist(api, "LM", true, Some(20_000)))
+                .await
+                .context("Reading your Liked Music failed")?;
+            anyhow::Ok(
+                lm.tracks
+                    .into_iter()
+                    .map(|t| t.id)
+                    .collect::<HashSet<String>>(),
+            )
         };
         let liked = read_liked().await?;
         let todo: Vec<&String> = ids.iter().rev().filter(|id| !liked.contains(*id)).collect();
-        log::debug!("transfer: {} matched, Liked Music lists {}, {} of the matched already in it, {} to like", ids.len(), liked.len(), ids.len() - todo.len(), todo.len());
+        log::debug!(
+            "transfer: {} matched, Liked Music lists {}, {} of the matched already in it, {} to like",
+            ids.len(),
+            liked.len(),
+            ids.len() - todo.len(),
+            todo.len()
+        );
         let earlier = self.with_job(|j| {
             j.saving = (j.liked, j.liked + todo.len());
             j.liked
@@ -919,7 +1067,11 @@ impl Transfer {
                 gone = missing.iter().filter(|id| liked.contains(**id)).count();
                 self.with_job(|j| j.saving.1 += gone);
             }
-            log::debug!("transfer: re-check {round}: Liked Music lists {}, {} missing ({gone} skipped as liked)", now.len(), missing.len());
+            log::debug!(
+                "transfer: re-check {round}: Liked Music lists {}, {} missing ({gone} skipped as liked)",
+                now.len(),
+                missing.len()
+            );
             if missing.is_empty() || missing.len() >= before {
                 break;
             }
@@ -927,7 +1079,8 @@ impl Transfer {
             self.with_job(|j| j.redo = Some((0, missing.len())));
             self.wake();
             for (i, id) in missing.iter().enumerate() {
-                self.like_one(api, id, round == 0 && liked.contains(*id)).await?;
+                self.like_one(api, id, round == 0 && liked.contains(*id))
+                    .await?;
                 self.with_job(|j| j.redo = Some((i + 1, missing.len())));
                 tokio::time::sleep(crate::backend::LIKE_GAP).await;
             }
@@ -945,8 +1098,13 @@ impl Transfer {
         loop {
             // Refusals are held seconds before they're answered: send a slow one again
             // right away (it isn't a refusal yet, so no pause).
-            let Ok(sent) = tokio::time::timeout(crate::backend::LIKE_WAIT, ytm::set_like(api, id, true)).await else {
-                log::debug!("like {id}: no answer in {:?}; sending it again", crate::backend::LIKE_WAIT);
+            let Ok(sent) =
+                tokio::time::timeout(crate::backend::LIKE_WAIT, ytm::set_like(api, id, true)).await
+            else {
+                log::debug!(
+                    "like {id}: no answer in {:?}; sending it again",
+                    crate::backend::LIKE_WAIT
+                );
                 hung += 1;
                 if hung == 10 {
                     bail!("Liking songs failed: YouTube Music stopped answering");
@@ -956,7 +1114,11 @@ impl Transfer {
             tries += 1;
             match sent {
                 Ok(()) => break,
-                Err(e) if signed_out(&e) => return Err(e.context("YouTube Music signed you out; sign in again and try again")),
+                Err(e) if signed_out(&e) => {
+                    return Err(
+                        e.context("YouTube Music signed you out; sign in again and try again")
+                    );
+                }
                 Err(e) if tries < 4 => {
                     log::debug!("like {id}: {e:#}");
                     tokio::time::sleep(Duration::from_millis(800 * tries)).await;
@@ -981,13 +1143,19 @@ impl Transfer {
 
 impl Source {
     fn parse_key(key: &str) -> Self {
-        if key == "liked" { Source::Liked } else { Source::Playlist(key.to_owned()) }
+        if key == "liked" {
+            Source::Liked
+        } else {
+            Source::Playlist(key.to_owned())
+        }
     }
 }
 
 /// A signed-in request, tried up to three times: YouTube Music now and then refuses one
 /// (a 403 or a timeout) and takes the same request a moment later.
-async fn retry<T, F: std::future::Future<Output = Result<T>>>(mut f: impl FnMut() -> F) -> Result<T> {
+async fn retry<T, F: std::future::Future<Output = Result<T>>>(
+    mut f: impl FnMut() -> F,
+) -> Result<T> {
     let mut tries = 0;
     loop {
         tries += 1;
@@ -1002,7 +1170,10 @@ async fn retry<T, F: std::future::Future<Output = Result<T>>>(mut f: impl FnMut(
 }
 
 fn signed_out(e: &anyhow::Error) -> bool {
-    e.chain().any(|c| c.downcast_ref::<crate::ytmapi::ApiError>().is_some_and(|a| a.status == 401))
+    e.chain().any(|c| {
+        c.downcast_ref::<crate::ytmapi::ApiError>()
+            .is_some_and(|a| a.status == 401)
+    })
 }
 
 /// What to search for, best first: the plain title and the main artist, the way a
@@ -1013,7 +1184,9 @@ fn queries(t: &Track) -> Vec<String> {
     let title = plain_title(&t.name);
     let first = t.artists.first().map(String::as_str).unwrap_or_default();
     let mut out = vec![format!("{title} {first}").trim().to_owned()];
-    let full = format!("{} {}", t.name, t.artists.join(" ")).trim().to_owned();
+    let full = format!("{} {}", t.name, t.artists.join(" "))
+        .trim()
+        .to_owned();
     if !out.contains(&full) {
         out.push(full);
     }
@@ -1022,7 +1195,12 @@ fn queries(t: &Track) -> Vec<String> {
 
 /// The title without "(feat. ...)", "[Remastered]" or " - 2011 Remaster".
 fn plain_title(s: &str) -> &str {
-    let cut = s.find(['(', '[']).into_iter().chain(s.find(" - ")).min().unwrap_or(s.len());
+    let cut = s
+        .find(['(', '['])
+        .into_iter()
+        .chain(s.find(" - "))
+        .min()
+        .unwrap_or(s.len());
     match s[..cut].trim() {
         "" => s.trim(),
         t => t,
@@ -1041,7 +1219,11 @@ fn plain_title(s: &str) -> &str {
 async fn search_song(api: &Api, t: &Track) -> Result<Option<(YtTrack, bool)>> {
     let mut hits: Vec<YtTrack> = Vec::new();
     let add = |hits: &mut Vec<YtTrack>, found: Vec<YtTrack>| {
-        let new: Vec<YtTrack> = found.into_iter().take(5).filter(|h| !hits.iter().any(|x| x.id == h.id)).collect();
+        let new: Vec<YtTrack> = found
+            .into_iter()
+            .take(5)
+            .filter(|h| !hits.iter().any(|x| x.id == h.id))
+            .collect();
         hits.extend(new);
     };
     let queries = queries(t);
@@ -1078,12 +1260,23 @@ fn best(hits: &[YtTrack], t: &Track) -> Option<(YtTrack, bool)> {
 /// What to offer for a doubtful song: the top songs, likeliest first, then videos.
 async fn candidates(api: &Api, t: &Track) -> Result<Vec<(YtTrack, bool)>> {
     let q = queries(t).swap_remove(0);
-    let (songs, videos) = tokio::try_join!(ytm::search_tracks_signed_in(api, &q, ytm::Filter::Songs), ytm::search_tracks_signed_in(api, &q, ytm::Filter::Videos))?;
+    let (songs, videos) = tokio::try_join!(
+        ytm::search_tracks_signed_in(api, &q, ytm::Filter::Songs),
+        ytm::search_tracks_signed_in(api, &q, ytm::Filter::Videos)
+    )?;
     let mut out: Vec<(YtTrack, bool)> = Vec::new();
-    for (hit, video) in songs.into_iter().take(5).map(|s| (s, false)).chain(videos.into_iter().take(3).map(|v| (v, true))) {
+    for (hit, video) in songs
+        .into_iter()
+        .take(5)
+        .map(|s| (s, false))
+        .chain(videos.into_iter().take(3).map(|v| (v, true)))
+    {
         // The same song is often listed twice, from the album and a single.
         let label = |t: &YtTrack| (t.title.to_lowercase(), t.artist_line().to_lowercase());
-        if !out.iter().any(|(h, _)| h.id == hit.id || (!video && label(h) == label(&hit))) {
+        if !out
+            .iter()
+            .any(|(h, _)| h.id == hit.id || (!video && label(h) == label(&hit)))
+        {
             out.push((hit, video));
         }
     }
@@ -1097,7 +1290,9 @@ async fn candidates(api: &Api, t: &Track) -> Result<Vec<(YtTrack, bool)>> {
 /// recording of a very different length.
 fn matches(hit: &YtTrack, t: &Track) -> bool {
     let same_length = gap(hit, t).is_some_and(|g| g <= 3);
-    title_matches(hit, t) && !too_long_or_short(hit, t) && (artist_matches(hit, t) || (same_length && other_script(hit, t)))
+    title_matches(hit, t)
+        && !too_long_or_short(hit, t)
+        && (artist_matches(hit, t) || (same_length && other_script(hit, t)))
 }
 
 fn title_matches(hit: &YtTrack, t: &Track) -> bool {
@@ -1135,7 +1330,9 @@ fn similar(a: &str, b: &str) -> bool {
         let mut diag = row[0];
         row[0] = i + 1;
         for (j, cb) in b.iter().enumerate() {
-            let next = (diag + (ca != cb) as usize).min(row[j] + 1).min(row[j + 1] + 1);
+            let next = (diag + (ca != cb) as usize)
+                .min(row[j] + 1)
+                .min(row[j + 1] + 1);
             diag = row[j + 1];
             row[j + 1] = next;
         }
@@ -1152,13 +1349,26 @@ fn artist_matches(hit: &YtTrack, t: &Track) -> bool {
 fn same_artist(hit: &YtTrack, artist: &str) -> bool {
     let name = |s: &str| {
         let s = s.trim();
-        norm(s.get(..4).filter(|p| p.eq_ignore_ascii_case("the ")).map_or(s, |_| &s[4..]))
+        norm(
+            s.get(..4)
+                .filter(|p| p.eq_ignore_ascii_case("the "))
+                .map_or(s, |_| &s[4..]),
+        )
     };
     let (want, line) = (name(artist), norm(&hit.artist_line()));
-    let members: Vec<String> = artist.split(" & ").flat_map(|p| p.split(" and ")).flat_map(|p| p.split(", ")).map(name).collect();
+    let members: Vec<String> = artist
+        .split(" & ")
+        .flat_map(|p| p.split(" and "))
+        .flat_map(|p| p.split(", "))
+        .map(name)
+        .collect();
     !want.is_empty()
         && (line.contains(&want)
-            || hit.artists.iter().map(|a| name(&a.name)).any(|got| similar(&want, &got) || (members.len() > 1 && members.contains(&got))))
+            || hit
+                .artists
+                .iter()
+                .map(|a| name(&a.name))
+                .any(|got| similar(&want, &got) || (members.len() > 1 && members.contains(&got))))
 }
 
 /// One side names the artist in Latin letters and the other doesn't ("Junko Yagami" and
@@ -1182,9 +1392,18 @@ fn too_long_or_short(hit: &YtTrack, t: &Track) -> bool {
 /// A title that starts with brackets keeps them: "(Sittin' On) the Dock of the Bay".
 fn base_title(s: &str) -> String {
     let s = s.trim();
-    let from = if s.starts_with(['(', '[']) { s.find([')', ']']).map_or(s.len(), |i| i + 1) } else { 0 };
+    let from = if s.starts_with(['(', '[']) {
+        s.find([')', ']']).map_or(s.len(), |i| i + 1)
+    } else {
+        0
+    };
     let rest = &s[from..];
-    let cut = rest.find(['(', '[']).into_iter().chain(rest.find(" - ")).min().map_or(s.len(), |i| from + i);
+    let cut = rest
+        .find(['(', '['])
+        .into_iter()
+        .chain(rest.find(" - "))
+        .min()
+        .map_or(s.len(), |i| from + i);
     norm(&s[..cut])
 }
 
@@ -1192,12 +1411,31 @@ fn base_title(s: &str) -> String {
 /// forms made plain. Japanese voicing marks stay: they change the word.
 fn norm(s: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
-    s.replace('&', "and").nfkd().filter(|c| !('\u{300}'..='\u{36f}').contains(c) && c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+    s.replace('&', "and")
+        .nfkd()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c) && c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// Versions that aren't the original recording unless the Spotify title says so.
 const VARIANTS: &[&str] = &[
-    "remix", "edit", "mix", "live", "karaoke", "instrumental", "cover", "sped up", "slowed", "acoustic", "version", "made famous", "originally performed", "in the style of", "tribute", "tv size",
+    "remix",
+    "edit",
+    "mix",
+    "live",
+    "karaoke",
+    "instrumental",
+    "cover",
+    "sped up",
+    "slowed",
+    "acoustic",
+    "version",
+    "made famous",
+    "originally performed",
+    "in the style of",
+    "tribute",
+    "tv size",
 ];
 
 fn score(hit: &YtTrack, t: &Track) -> i32 {
@@ -1236,7 +1474,10 @@ mod tests {
         YtTrack {
             id: title.into(),
             title: title.into(),
-            artists: vec![Link { name: artists.into(), id: None }],
+            artists: vec![Link {
+                name: artists.into(),
+                id: None,
+            }],
             album: None,
             duration: None,
             thumbs: vec![],
@@ -1247,7 +1488,13 @@ mod tests {
     }
 
     fn track(name: &str, artists: &[&str]) -> Track {
-        Track { name: name.into(), artists: artists.iter().map(|a| a.to_string()).collect(), local: false, art: None, duration: None }
+        Track {
+            name: name.into(),
+            artists: artists.iter().map(|a| a.to_string()).collect(),
+            local: false,
+            art: None,
+            duration: None,
+        }
     }
 
     #[test]
@@ -1255,10 +1502,28 @@ mod tests {
         let pick = |t: &Track, hits: Vec<YtTrack>| best(&hits, t).unwrap().0.id;
         // Another song by the same artist on top.
         let t = track("One Dance", &["Drake", "Wizkid", "Kyla"]);
-        assert_eq!(pick(&t, vec![hit("Passionfruit", "Drake"), hit("One Dance", "Drake, Wizkid & Kyla")]), "One Dance");
+        assert_eq!(
+            pick(
+                &t,
+                vec![
+                    hit("Passionfruit", "Drake"),
+                    hit("One Dance", "Drake, Wizkid & Kyla")
+                ]
+            ),
+            "One Dance"
+        );
         // A cover or edit by someone else.
         let t = track("No Lie", &["Sean Paul", "Dua Lipa"]);
-        assert_eq!(pick(&t, vec![hit("No Lie (Relax Edit)", "Release"), hit("No Lie", "Sean Paul & Dua Lipa")]), "No Lie");
+        assert_eq!(
+            pick(
+                &t,
+                vec![
+                    hit("No Lie (Relax Edit)", "Release"),
+                    hit("No Lie", "Sean Paul & Dua Lipa")
+                ]
+            ),
+            "No Lie"
+        );
         // Ties go to YouTube's own order.
         let t = track("Numb", &["Linkin Park"]);
         let (a, mut b) = (hit("Numb", "Linkin Park"), hit("Numb", "Linkin Park"));
@@ -1269,9 +1534,29 @@ mod tests {
         assert!(!best(&[hit("Lucid Dreams", "Juice WRLD")], &t).unwrap().1);
         assert!(best(&[hit("Chimp", "Juice WRLD")], &t).unwrap().1);
         // Original-script titles with the romanized one after a dash, and "&" for "and".
-        assert!(best(&[hit("死ぬのがいいわ - Shinunoga E-Wa", "Fujii Kaze")], &track("Shinunoga E-Wa", &["Fujii Kaze"])).unwrap().1);
-        let t = track("Silk & Cologne (EI8HT & Offset) - Spider-Verse Remix", &["EI8HT", "Offset"]);
-        assert!(best(&[hit("Silk and Cologne (Spider-Verse Remix)", "EI8HT & Offset")], &t).unwrap().1);
+        assert!(
+            best(
+                &[hit("死ぬのがいいわ - Shinunoga E-Wa", "Fujii Kaze")],
+                &track("Shinunoga E-Wa", &["Fujii Kaze"])
+            )
+            .unwrap()
+            .1
+        );
+        let t = track(
+            "Silk & Cologne (EI8HT & Offset) - Spider-Verse Remix",
+            &["EI8HT", "Offset"],
+        );
+        assert!(
+            best(
+                &[hit(
+                    "Silk and Cologne (Spider-Verse Remix)",
+                    "EI8HT & Offset"
+                )],
+                &t
+            )
+            .unwrap()
+            .1
+        );
     }
 
     fn timed(mut h: YtTrack, id: &str, secs: u32) -> YtTrack {
@@ -1281,57 +1566,172 @@ mod tests {
     }
 
     fn track_of(name: &str, artists: &[&str], secs: u32) -> Track {
-        Track { duration: Some(secs), ..track(name, artists) }
+        Track {
+            duration: Some(secs),
+            ..track(name, artists)
+        }
     }
 
     #[test]
     fn ranking_with_lengths() {
-        let pick = |t: &Track, hits: Vec<YtTrack>| best(&hits, t).map(|(h, sure)| (h.id, sure)).unwrap();
+        let pick =
+            |t: &Track, hits: Vec<YtTrack>| best(&hits, t).map(|(h, sure)| (h.id, sure)).unwrap();
         // The 1967 single, not a 4:35 compilation recording or a smooth-jazz cover.
         let t = track_of("Respect", &["Aretha Franklin"], 147);
-        let hits = vec![timed(hit("Respect", "Aretha Franklin"), "long", 275), timed(hit("Respect", "Smooth Jazz All Stars"), "cover", 180), timed(hit("Respect (Mono)", "Aretha Franklin"), "mono", 146)];
+        let hits = vec![
+            timed(hit("Respect", "Aretha Franklin"), "long", 275),
+            timed(hit("Respect", "Smooth Jazz All Stars"), "cover", 180),
+            timed(hit("Respect (Mono)", "Aretha Franklin"), "mono", 146),
+        ];
         assert_eq!(pick(&t, hits), ("mono".into(), true));
         // Only a recording of a very different length: picked, but flagged.
-        assert!(!best(&[timed(hit("Respect", "Aretha Franklin"), "long", 275)], &t).unwrap().1);
+        assert!(
+            !best(&[timed(hit("Respect", "Aretha Franklin"), "long", 275)], &t)
+                .unwrap()
+                .1
+        );
         // A spelling a letter off by the right artist beats the exact title by someone else.
         let t = track_of("Mas Que Nada", &["Sergio Mendes & Brasil '66"], 159);
-        let hits = vec![timed(hit("Mas Que Nada", "Styline, Raul Mendes"), "styline", 275), timed(hit("Mais Que Nada", "Sergio Mendes & Brasil '66"), "real", 159)];
+        let hits = vec![
+            timed(hit("Mas Que Nada", "Styline, Raul Mendes"), "styline", 275),
+            timed(
+                hit("Mais Que Nada", "Sergio Mendes & Brasil '66"),
+                "real",
+                159,
+            ),
+        ];
         assert_eq!(pick(&t, hits), ("real".into(), true));
         // Accents: "RŮDE" is "Rude.".
-        assert!(best(&[hit("Loneliness", "Rude.")], &track("Loneliness", &["RŮDE"])).unwrap().1);
+        assert!(
+            best(
+                &[hit("Loneliness", "Rude.")],
+                &track("Loneliness", &["RŮDE"])
+            )
+            .unwrap()
+            .1
+        );
         // The artist in another script, with the same length.
         let t = track_of("夜空のイヤリング", &["Junko Yagami"], 238);
-        assert_eq!(pick(&t, vec![timed(hit("夜空のイヤリング", "八神純子"), "a", 239)]), ("a".into(), true));
+        assert_eq!(
+            pick(
+                &t,
+                vec![timed(hit("夜空のイヤリング", "八神純子"), "a", 239)]
+            ),
+            ("a".into(), true)
+        );
         // ...but not someone else's song of the same name and length in the same script.
         let t = track_of("Come To Me", &["ITSA THEIS"], 250);
         assert!(!pick(&t, vec![timed(hit("Come To Me", "itsnottheis"), "a", 251)]).1);
         // A cover with the English title vs the artist's own "原題 - English title".
         let t = track_of("Fleeting Lullaby", &["Ado"], 173);
-        let hits = vec![timed(hit("Fleeting Lullaby (from \"One Piece Film: Red\")", "AmaLee"), "cover", 173), timed(hit("ウタカタララバイ - Fleeting Lullaby", "Ado"), "ado", 174)];
+        let hits = vec![
+            timed(
+                hit("Fleeting Lullaby (from \"One Piece Film: Red\")", "AmaLee"),
+                "cover",
+                173,
+            ),
+            timed(
+                hit("ウタカタララバイ - Fleeting Lullaby", "Ado"),
+                "ado",
+                174,
+            ),
+        ];
         assert_eq!(pick(&t, hits), ("ado".into(), true));
         // The remix Spotify names, not the original.
-        let t = track_of("You're My Angel - Hypnose Remix Edit", &["Styles & Breeze", "Hypnose"], 170);
-        let hits = vec![timed(hit("You're My Angel", "Styles & Breeze"), "orig", 315), timed(hit("You're My Angel (Hypnose Remix Edit)", "Styles & Breeze"), "remix", 171)];
+        let t = track_of(
+            "You're My Angel - Hypnose Remix Edit",
+            &["Styles & Breeze", "Hypnose"],
+            170,
+        );
+        let hits = vec![
+            timed(hit("You're My Angel", "Styles & Breeze"), "orig", 315),
+            timed(
+                hit("You're My Angel (Hypnose Remix Edit)", "Styles & Breeze"),
+                "remix",
+                171,
+            ),
+        ];
         assert_eq!(pick(&t, hits), ("remix".into(), true));
         // A length alone doesn't make an unrelated song likelier than the artist's others.
         let t = track_of("Friends Die", &["F1guss"], 205);
-        let hits = vec![timed(hit("Burn", "F1guss"), "same artist", 218), timed(hit("Stolen", "ABress"), "same length", 205)];
+        let hits = vec![
+            timed(hit("Burn", "F1guss"), "same artist", 218),
+            timed(hit("Stolen", "ABress"), "same length", 205),
+        ];
         assert_eq!(pick(&t, hits), ("same artist".into(), false));
     }
 
     #[test]
     fn bracketed_titles_and_groups() {
-        assert_eq!(base_title("(Sittin' On) the Dock of the Bay"), "sittinonthedockofthebay");
-        assert_eq!(base_title("(Love Is Like A) Heat Wave (Mono) - 2005 Remaster"), "loveislikeaheatwave");
+        assert_eq!(
+            base_title("(Sittin' On) the Dock of the Bay"),
+            "sittinonthedockofthebay"
+        );
+        assert_eq!(
+            base_title("(Love Is Like A) Heat Wave (Mono) - 2005 Remaster"),
+            "loveislikeaheatwave"
+        );
         assert_eq!(base_title("Respect (Mono)"), "respect");
-        assert!(best(&[hit("I Left My Heart in San Francisco", "Tony Bennett")], &track("(I Left My Heart) In San Francisco", &["Tony Bennett"])).unwrap().1);
-        assert!(best(&[hit("Wonderful World", "Sam Cooke")], &track("(What A) Wonderful World", &["Sam Cooke"])).unwrap().1);
-        assert!(best(&[hit("Who's Lovin' You", "Jackson 5")], &track("Who's Lovin' You", &["The Jackson 5"])).unwrap().1);
-        assert!(best(&[hit("The Tracks of My Tears", "The Miracles")], &track("The Tracks Of My Tears", &["Smokey Robinson & The Miracles"])).unwrap().1);
-        assert!(best(&[hit("A Natural Woman", "Aretha Frankiln")], &track("A Natural Woman", &["Aretha Franklin"])).unwrap().1);
+        assert!(
+            best(
+                &[hit("I Left My Heart in San Francisco", "Tony Bennett")],
+                &track("(I Left My Heart) In San Francisco", &["Tony Bennett"])
+            )
+            .unwrap()
+            .1
+        );
+        assert!(
+            best(
+                &[hit("Wonderful World", "Sam Cooke")],
+                &track("(What A) Wonderful World", &["Sam Cooke"])
+            )
+            .unwrap()
+            .1
+        );
+        assert!(
+            best(
+                &[hit("Who's Lovin' You", "Jackson 5")],
+                &track("Who's Lovin' You", &["The Jackson 5"])
+            )
+            .unwrap()
+            .1
+        );
+        assert!(
+            best(
+                &[hit("The Tracks of My Tears", "The Miracles")],
+                &track(
+                    "The Tracks Of My Tears",
+                    &["Smokey Robinson & The Miracles"]
+                )
+            )
+            .unwrap()
+            .1
+        );
+        assert!(
+            best(
+                &[hit("A Natural Woman", "Aretha Frankiln")],
+                &track("A Natural Woman", &["Aretha Franklin"])
+            )
+            .unwrap()
+            .1
+        );
         // Someone else whose name is in the group's isn't the group.
-        assert!(!best(&[hit("Black Magic Woman", "Madeaux")], &track("Black Magic Woman", &["Santana"])).unwrap().1);
-        assert!(!best(&[hit("Found a Way", "Drake")], &track("Found a Way", &["Drake Bell"])).unwrap().1);
+        assert!(
+            !best(
+                &[hit("Black Magic Woman", "Madeaux")],
+                &track("Black Magic Woman", &["Santana"])
+            )
+            .unwrap()
+            .1
+        );
+        assert!(
+            !best(
+                &[hit("Found a Way", "Drake")],
+                &track("Found a Way", &["Drake Bell"])
+            )
+            .unwrap()
+            .1
+        );
     }
 
     #[test]
@@ -1343,11 +1743,29 @@ mod tests {
 
     #[test]
     fn plain_queries() {
-        assert_eq!(queries(&track("GO (feat. Juice WRLD)", &["The Kid LAROI", "Juice WRLD"]))[0], "GO The Kid LAROI");
-        assert_eq!(queries(&track("Drunk And Nasty (feat. Sharc)", &["Pi'erre Bourne", "Sharc"]))[0], "Drunk And Nasty Pi'erre Bourne");
-        assert_eq!(queries(&track("Numb", &["Linkin Park"])), vec!["Numb Linkin Park"]);
+        assert_eq!(
+            queries(&track(
+                "GO (feat. Juice WRLD)",
+                &["The Kid LAROI", "Juice WRLD"]
+            ))[0],
+            "GO The Kid LAROI"
+        );
+        assert_eq!(
+            queries(&track(
+                "Drunk And Nasty (feat. Sharc)",
+                &["Pi'erre Bourne", "Sharc"]
+            ))[0],
+            "Drunk And Nasty Pi'erre Bourne"
+        );
+        assert_eq!(
+            queries(&track("Numb", &["Linkin Park"])),
+            vec!["Numb Linkin Park"]
+        );
         assert_eq!(plain_title("Wonderwall - Remastered"), "Wonderwall");
-        assert_eq!(plain_title("(What's the Story) Morning Glory?"), "(What's the Story) Morning Glory?");
+        assert_eq!(
+            plain_title("(What's the Story) Morning Glory?"),
+            "(What's the Story) Morning Glory?"
+        );
     }
 
     #[test]
@@ -1372,7 +1790,12 @@ mod live {
         let dir = std::path::PathBuf::from(std::env::var("YTM_DATA_DIR").unwrap());
         let api = crate::ytmapi::Api::new(&dir);
         let a = api.account().expect("no session in the vault");
-        let names = |c: &str| c.split(';').filter_map(|kv| kv.trim().split_once('=').map(|(k, _)| k.to_owned())).collect::<Vec<_>>().join(",");
+        let names = |c: &str| {
+            c.split(';')
+                .filter_map(|kv| kv.trim().split_once('=').map(|(k, _)| k.to_owned()))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
         println!("cookies: {}", names(&a.cookie));
         for round in 0..2 {
             let a = api.account().unwrap();
@@ -1380,13 +1803,26 @@ mod live {
                 Ok(_) => println!("[{round}] youtube.com check: signed in"),
                 Err(e) => println!("[{round}] youtube.com check: {e:#}"),
             }
-            match api.call("browse", serde_json::json!({"browseId": "FEmusic_liked_playlists"}), true).await {
-                Ok(v) => println!("[{round}] signed-in browse: logged_out={}", crate::ytmapi::logged_out(&v)),
+            match api
+                .call(
+                    "browse",
+                    serde_json::json!({"browseId": "FEmusic_liked_playlists"}),
+                    true,
+                )
+                .await
+            {
+                Ok(v) => println!(
+                    "[{round}] signed-in browse: logged_out={}",
+                    crate::ytmapi::logged_out(&v)
+                ),
                 Err(e) => println!("[{round}] signed-in browse: {e:#}"),
             }
             if round == 0 {
                 match api.rotate().await {
-                    Ok(()) => println!("rotate: ok; cookies now {}", names(&api.account().unwrap().cookie)),
+                    Ok(()) => println!(
+                        "rotate: ok; cookies now {}",
+                        names(&api.account().unwrap().cookie)
+                    ),
                     Err(e) => println!("rotate: {e:#}"),
                 }
             }
@@ -1402,21 +1838,55 @@ mod live {
     async fn bulk_live() {
         use futures_util::{StreamExt, stream};
         use std::time::Instant;
-        let _ = env_logger::builder().filter_level(log::LevelFilter::Warn).filter_module("ytm_rs::ytmapi", log::LevelFilter::Info).try_init();
+        let _ = env_logger::builder()
+            .filter_level(log::LevelFilter::Warn)
+            .filter_module("ytm_rs::ytmapi", log::LevelFilter::Info)
+            .try_init();
         let dir = std::path::PathBuf::from(std::env::var("YTM_DATA_DIR").unwrap());
         let api = crate::ytmapi::Api::new(&dir);
         assert!(api.account().is_some(), "no session in the vault");
-        let n: usize = std::env::var("YTM_BULK_N").ok().and_then(|v| v.parse().ok()).unwrap_or(150);
+        let n: usize = std::env::var("YTM_BULK_N")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(150);
         async fn listed(api: &crate::ytmapi::Api) -> std::collections::HashSet<String> {
-            crate::ytm::playlist(api, "LM", true, None).await.map(|p| p.tracks.into_iter().map(|t| t.id).collect()).unwrap_or_default()
+            crate::ytm::playlist(api, "LM", true, None)
+                .await
+                .map(|p| p.tracks.into_iter().map(|t| t.id).collect())
+                .unwrap_or_default()
         }
 
         // Songs to work with, from a few searches.
         let mut tracks: Vec<super::Track> = Vec::new();
-        for q in ["drake", "taylor swift", "the weeknd", "kendrick lamar", "billie eilish", "travis scott", "sza", "bad bunny", "doja cat", "post malone", "ariana grande", "frank ocean", "tyler the creator", "lana del rey", "j cole"] {
-            for t in crate::ytm::search_songs(&api, q, false).await.unwrap_or_default() {
+        for q in [
+            "drake",
+            "taylor swift",
+            "the weeknd",
+            "kendrick lamar",
+            "billie eilish",
+            "travis scott",
+            "sza",
+            "bad bunny",
+            "doja cat",
+            "post malone",
+            "ariana grande",
+            "frank ocean",
+            "tyler the creator",
+            "lana del rey",
+            "j cole",
+        ] {
+            for t in crate::ytm::search_songs(&api, q, false)
+                .await
+                .unwrap_or_default()
+            {
                 if tracks.len() < n && !tracks.iter().any(|x| x.name == t.title) {
-                    tracks.push(super::Track { name: t.title.clone(), artists: t.artists.iter().map(|a| a.name.clone()).collect(), local: false, art: None, duration: None });
+                    tracks.push(super::Track {
+                        name: t.title.clone(),
+                        artists: t.artists.iter().map(|a| a.name.clone()).collect(),
+                        local: false,
+                        art: None,
+                        duration: None,
+                    });
                 }
             }
         }
@@ -1436,20 +1906,44 @@ mod live {
                 ids.push(id);
             }
         }
-        println!("search: {} found of {} in {:.1}s ({:.2} s/song), paused now: {}", ids.len(), tracks.len(), t.elapsed().as_secs_f32(), t.elapsed().as_secs_f32() / tracks.len().max(1) as f32, api.limited());
+        println!(
+            "search: {} found of {} in {:.1}s ({:.2} s/song), paused now: {}",
+            ids.len(),
+            tracks.len(),
+            t.elapsed().as_secs_f32(),
+            t.elapsed().as_secs_f32() / tracks.len().max(1) as f32,
+            api.limited()
+        );
 
         let before = listed(&api).await.len();
         let t = Instant::now();
         let (done, failed) = crate::backend::like_many(&api, ids.clone(), true, |_, _| {}).await;
         let now = listed(&api).await;
         let have = ids.iter().filter(|id| now.contains(*id)).count();
-        println!("like: {} taken, {} refused in {:.1}s ({:.2} s/song); Liked Music {} -> {}, {have} of {} listed", done.len(), failed.len(), t.elapsed().as_secs_f32(), t.elapsed().as_secs_f32() / ids.len().max(1) as f32, before, now.len(), ids.len());
+        println!(
+            "like: {} taken, {} refused in {:.1}s ({:.2} s/song); Liked Music {} -> {}, {have} of {} listed",
+            done.len(),
+            failed.len(),
+            t.elapsed().as_secs_f32(),
+            t.elapsed().as_secs_f32() / ids.len().max(1) as f32,
+            before,
+            now.len(),
+            ids.len()
+        );
 
         let t = Instant::now();
         let (done, failed) = crate::backend::like_many(&api, ids.clone(), false, |_, _| {}).await;
         let now = listed(&api).await;
         let left = ids.iter().filter(|id| now.contains(*id)).count();
-        println!("unlike: {} taken, {} refused in {:.1}s ({:.2} s/song); Liked Music now {}, {left} of {} still listed", done.len(), failed.len(), t.elapsed().as_secs_f32(), t.elapsed().as_secs_f32() / ids.len().max(1) as f32, now.len(), ids.len());
+        println!(
+            "unlike: {} taken, {} refused in {:.1}s ({:.2} s/song); Liked Music now {}, {left} of {} still listed",
+            done.len(),
+            failed.len(),
+            t.elapsed().as_secs_f32(),
+            t.elapsed().as_secs_f32() / ids.len().max(1) as f32,
+            now.len(),
+            ids.len()
+        );
     }
 
     /// Unlikes everything in Liked Music the way a selection does, and checks.
@@ -1459,11 +1953,26 @@ mod live {
     async fn unlike_all_live() {
         let dir = std::path::PathBuf::from(std::env::var("YTM_DATA_DIR").unwrap());
         let api = crate::ytmapi::Api::new(&dir);
-        let ids: Vec<String> = crate::ytm::playlist(&api, "LM", true, None).await.unwrap().tracks.into_iter().map(|t| t.id).collect();
+        let ids: Vec<String> = crate::ytm::playlist(&api, "LM", true, None)
+            .await
+            .unwrap()
+            .tracks
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
         let t = std::time::Instant::now();
         let (done, failed) = crate::backend::like_many(&api, ids.clone(), false, |_, _| {}).await;
-        let left = crate::ytm::playlist(&api, "LM", true, None).await.map(|p| p.tracks.len()).unwrap_or(usize::MAX);
-        println!("unlike all: {} listed, {} taken, {} refused in {:.1}s; Liked Music now lists {left}", ids.len(), done.len(), failed.len(), t.elapsed().as_secs_f32());
+        let left = crate::ytm::playlist(&api, "LM", true, None)
+            .await
+            .map(|p| p.tracks.len())
+            .unwrap_or(usize::MAX);
+        println!(
+            "unlike all: {} listed, {} taken, {} refused in {:.1}s; Liked Music now lists {left}",
+            ids.len(),
+            done.len(),
+            failed.len(),
+            t.elapsed().as_secs_f32()
+        );
     }
 
     /// Read-only, signed out: how often YouTube Music refuses searches sent as the app sends
@@ -1476,15 +1985,27 @@ mod live {
         let api = crate::ytmapi::Api::new(&dir);
         let visitor = api.visitor_data(false).await.unwrap();
         let http = crate::proxy::http();
-        let queries = ["drake", "sza", "adele", "queen", "abba", "eminem", "rihanna", "beyonce", "coldplay", "muse"];
+        let queries = [
+            "drake", "sza", "adele", "queen", "abba", "eminem", "rihanna", "beyonce", "coldplay",
+            "muse",
+        ];
         let (mut ours, mut browser) = ((0, 0), (0, 0));
         for i in 0..40 {
             let q = format!("{} {}", queries[i % queries.len()], i);
             let body = serde_json::json!({"query": q, "context": {"client": {"clientName": "WEB_REMIX", "clientVersion": "1.20261027.10.00", "hl": "en", "gl": "US", "visitorData": visitor}}});
             let as_app = i % 2 == 0;
-            let mut req = http.post("https://music.youtube.com/youtubei/v1/search?prettyPrint=false").json(&body).header("Origin", "https://music.youtube.com").header("X-Goog-Visitor-Id", &visitor);
+            let mut req = http
+                .post("https://music.youtube.com/youtubei/v1/search?prettyPrint=false")
+                .json(&body)
+                .header("Origin", "https://music.youtube.com")
+                .header("X-Goog-Visitor-Id", &visitor);
             req = if as_app {
-                req.header("User-Agent", crate::webmusic::UA).header("X-Origin", "https://music.youtube.com").header("Referer", "https://music.youtube.com").header("X-YouTube-Client-Name", "67").header("X-YouTube-Client-Version", "1.20261027.10.00").header("Cookie", "SOCS=CAISAiAD")
+                req.header("User-Agent", crate::webmusic::UA)
+                    .header("X-Origin", "https://music.youtube.com")
+                    .header("Referer", "https://music.youtube.com")
+                    .header("X-YouTube-Client-Name", "67")
+                    .header("X-YouTube-Client-Version", "1.20261027.10.00")
+                    .header("Cookie", "SOCS=CAISAiAD")
             } else {
                 req.header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0")
                     .header("Accept-Language", "en-US,en;q=0.5")
@@ -1502,7 +2023,10 @@ mod live {
             }
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         }
-        println!("as the app: {} of {} refused; as a browser: {} of {} refused", ours.1, ours.0, browser.1, browser.0);
+        println!(
+            "as the app: {} of {} refused; as a browser: {} of {} refused",
+            ours.1, ours.0, browser.1, browser.0
+        );
     }
 
     /// Read-only, signed out: matches songs from a saved transfer the way a transfer's
@@ -1515,19 +2039,55 @@ mod live {
         use futures_util::{StreamExt, stream};
         let file = std::env::var("YTM_SAVED").unwrap();
         let v: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
-        let n: usize = std::env::var("YTM_MATCH_N").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
+        let n: usize = std::env::var("YTM_MATCH_N")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(200);
         let tracks: Vec<super::Track> = serde_json::from_value(v["tracks"].clone()).unwrap();
-        let tracks: Vec<super::Track> = tracks.into_iter().filter(|t| !t.local).skip(std::env::var("YTM_MATCH_SKIP").ok().and_then(|v| v.parse().ok()).unwrap_or(0)).take(n).collect();
-        let _ = env_logger::builder().filter_level(log::LevelFilter::Warn).filter_module("ytm_rs::ytmapi", log::LevelFilter::Info).is_test(false).try_init();
+        let tracks: Vec<super::Track> = tracks
+            .into_iter()
+            .filter(|t| !t.local)
+            .skip(
+                std::env::var("YTM_MATCH_SKIP")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0),
+            )
+            .take(n)
+            .collect();
+        let _ = env_logger::builder()
+            .filter_level(log::LevelFilter::Warn)
+            .filter_module("ytm_rs::ytmapi", log::LevelFilter::Info)
+            .is_test(false)
+            .try_init();
         let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-match-speed"));
         assert!(api.account().is_none());
         let t0 = std::time::Instant::now();
-        let results: Vec<_> = stream::iter(tracks.iter()).map(|t| super::search_song(&api, t)).buffer_unordered(std::env::var("YTM_CONC").ok().and_then(|v| v.parse().ok()).unwrap_or(super::SEARCHES)).collect().await;
-        let sure = results.iter().filter(|r| matches!(r, Ok(Some((_, true))))).count();
-        let unsure = results.iter().filter(|r| matches!(r, Ok(Some((_, false))) | Ok(None))).count();
+        let results: Vec<_> = stream::iter(tracks.iter())
+            .map(|t| super::search_song(&api, t))
+            .buffer_unordered(
+                std::env::var("YTM_CONC")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(super::SEARCHES),
+            )
+            .collect()
+            .await;
+        let sure = results
+            .iter()
+            .filter(|r| matches!(r, Ok(Some((_, true)))))
+            .count();
+        let unsure = results
+            .iter()
+            .filter(|r| matches!(r, Ok(Some((_, false))) | Ok(None)))
+            .count();
         let failed = results.iter().filter(|r| r.is_err()).count();
         let secs = t0.elapsed().as_secs_f32();
-        println!("{} songs in {secs:.1}s ({:.2} s/song): {sure} sure, {unsure} not sure (these get one signed-in search), {failed} failed", tracks.len(), secs / tracks.len() as f32);
+        println!(
+            "{} songs in {secs:.1}s ({:.2} s/song): {sure} sure, {unsure} not sure (these get one signed-in search), {failed} failed",
+            tracks.len(),
+            secs / tracks.len() as f32
+        );
     }
 
     /// Read-only, signed out: artist thumbnail links from a search.
@@ -1537,8 +2097,20 @@ mod live {
     async fn artist_thumbs_live() {
         let dir = std::env::temp_dir().join("ytm-rs-thumbs-test");
         let api = crate::ytmapi::Api::new(&dir);
-        for c in crate::ytm::search_cards(&api, "drake", crate::ytm::Filter::Artists, false).await.unwrap().iter().take(5) {
-            println!("{}: {:?}", c.title, c.thumbs.iter().map(|t| format!("{}x{} {}", t.width, t.height, t.url)).collect::<Vec<_>>());
+        for c in crate::ytm::search_cards(&api, "drake", crate::ytm::Filter::Artists, false)
+            .await
+            .unwrap()
+            .iter()
+            .take(5)
+        {
+            println!(
+                "{}: {:?}",
+                c.title,
+                c.thumbs
+                    .iter()
+                    .map(|t| format!("{}x{} {}", t.width, t.height, t.url))
+                    .collect::<Vec<_>>()
+            );
         }
     }
 
@@ -1550,19 +2122,53 @@ mod live {
         let dir = std::path::PathBuf::from(std::env::var("YTM_DATA_DIR").unwrap());
         let api = crate::ytmapi::Api::new(&dir);
         assert!(api.account().is_some(), "no session in the vault");
-        let v = api.call("browse", serde_json::json!({ "browseId": "VLLM" }), true).await.unwrap();
-        let shelf = &v["contents"]["twoColumnBrowseResultsRenderer"]["secondaryContents"]["sectionListRenderer"]["contents"][0];
-        let shelf = if shelf["musicPlaylistShelfRenderer"].is_null() { &shelf["musicShelfRenderer"] } else { &shelf["musicPlaylistShelfRenderer"] };
+        let v = api
+            .call("browse", serde_json::json!({ "browseId": "VLLM" }), true)
+            .await
+            .unwrap();
+        let shelf = &v["contents"]["twoColumnBrowseResultsRenderer"]["secondaryContents"]["sectionListRenderer"]
+            ["contents"][0];
+        let shelf = if shelf["musicPlaylistShelfRenderer"].is_null() {
+            &shelf["musicShelfRenderer"]
+        } else {
+            &shelf["musicPlaylistShelfRenderer"]
+        };
         let row = &shelf["contents"][0]["musicResponsiveListItemRenderer"];
         println!("playlistItemData: {}", row["playlistItemData"]);
-        for item in row["menu"]["menuRenderer"]["items"].as_array().into_iter().flatten() {
+        for item in row["menu"]["menuRenderer"]["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
             let (kind, r) = item.as_object().and_then(|o| o.iter().next()).unwrap();
             let text = r["text"]["runs"][0]["text"].as_str().unwrap_or("?");
-            let ep = if r["serviceEndpoint"].is_null() { &r["navigationEndpoint"] } else { &r["serviceEndpoint"] };
-            println!("{kind} {text:?}: {}", serde_json::to_string(ep).unwrap().chars().take(400).collect::<String>());
+            let ep = if r["serviceEndpoint"].is_null() {
+                &r["navigationEndpoint"]
+            } else {
+                &r["serviceEndpoint"]
+            };
+            println!(
+                "{kind} {text:?}: {}",
+                serde_json::to_string(ep)
+                    .unwrap()
+                    .chars()
+                    .take(400)
+                    .collect::<String>()
+            );
         }
-        for b in row["menu"]["menuRenderer"]["topLevelButtons"].as_array().into_iter().flatten() {
-            println!("top button: {}", serde_json::to_string(b).unwrap().chars().take(600).collect::<String>());
+        for b in row["menu"]["menuRenderer"]["topLevelButtons"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            println!(
+                "top button: {}",
+                serde_json::to_string(b)
+                    .unwrap()
+                    .chars()
+                    .take(600)
+                    .collect::<String>()
+            );
         }
     }
 
@@ -1585,14 +2191,26 @@ mod live {
                 tokio::time::sleep(Duration::from_secs(4)).await;
                 let now: Vec<String> = liked(api).await.tracks.into_iter().map(|t| t.id).collect();
                 let left = ids.iter().filter(|id| now.contains(id)).count();
-                println!("  {:>5.1}s: {left} of {} still listed (Liked Music lists {})", t.elapsed().as_secs_f32(), ids.len(), now.len());
+                println!(
+                    "  {:>5.1}s: {left} of {} still listed (Liked Music lists {})",
+                    t.elapsed().as_secs_f32(),
+                    ids.len(),
+                    now.len()
+                );
                 if left == 0 {
                     return;
                 }
             }
         }
         let mut songs: Vec<String> = Vec::new();
-        for q in ["drake", "taylor swift", "the weeknd", "kendrick lamar", "billie eilish", "travis scott"] {
+        for q in [
+            "drake",
+            "taylor swift",
+            "the weeknd",
+            "kendrick lamar",
+            "billie eilish",
+            "travis scott",
+        ] {
             for t in crate::ytm::search_songs(&api, q, true).await.unwrap() {
                 if !songs.contains(&t.id) {
                     songs.push(t.id);
@@ -1610,14 +2228,23 @@ mod live {
         for _ in 0..8 {
             let now: Vec<String> = liked(&api).await.tracks.into_iter().map(|t| t.id).collect();
             let have = songs.iter().filter(|id| now.contains(id)).count();
-            println!("  {:>5.1}s: {have} of {} liked songs listed", t.elapsed().as_secs_f32(), songs.len());
+            println!(
+                "  {:>5.1}s: {have} of {} liked songs listed",
+                t.elapsed().as_secs_f32(),
+                songs.len()
+            );
             if have == songs.len() {
                 break;
             }
             tokio::time::sleep(Duration::from_secs(4)).await;
         }
         let lm = liked(&api).await;
-        let set_of = |id: &str| lm.tracks.iter().position(|t| t.id == id).and_then(|i| lm.set_ids[i].clone());
+        let set_of = |id: &str| {
+            lm.tracks
+                .iter()
+                .position(|t| t.id == id)
+                .and_then(|i| lm.set_ids[i].clone())
+        };
         let (a, rest) = songs.split_at(20.min(songs.len()));
         let (b, c) = rest.split_at(20.min(rest.len()));
 
@@ -1631,8 +2258,15 @@ mod live {
         println!("  sent in {:.1}s", t.elapsed().as_secs_f32());
         watch(&api, a, t).await;
 
-        let items: Vec<(String, String)> = b.iter().filter_map(|id| Some((id.clone(), set_of(id)?))).collect();
-        println!("B: one Liked Music edit removing {} ({} had entry ids)", b.len(), items.len());
+        let items: Vec<(String, String)> = b
+            .iter()
+            .filter_map(|id| Some((id.clone(), set_of(id)?)))
+            .collect();
+        println!(
+            "B: one Liked Music edit removing {} ({} had entry ids)",
+            b.len(),
+            items.len()
+        );
         let t = Instant::now();
         match crate::ytm::remove_videos(&api, "LM", &items).await {
             Ok(()) => println!("  edit taken in {:.1}s", t.elapsed().as_secs_f32()),
@@ -1663,18 +2297,41 @@ mod live {
         let dir = std::path::PathBuf::from(std::env::var("YTM_DATA_DIR").unwrap());
         let api = crate::ytmapi::Api::new(&dir);
         assert!(api.account().is_some(), "no session in the vault");
-        let n: usize = std::env::var("YTM_LAG_N").ok().and_then(|v| v.parse().ok()).unwrap_or(20);
-        let gap = Duration::from_millis(std::env::var("YTM_LAG_GAP").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
+        let n: usize = std::env::var("YTM_LAG_N")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(20);
+        let gap = Duration::from_millis(
+            std::env::var("YTM_LAG_GAP")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0),
+        );
         async fn listed(api: &crate::ytmapi::Api) -> anyhow::Result<Vec<String>> {
-            Ok(crate::ytm::playlist(api, "LM", true, None).await?.tracks.into_iter().map(|t| t.id).collect())
+            Ok(crate::ytm::playlist(api, "LM", true, None)
+                .await?
+                .tracks
+                .into_iter()
+                .map(|t| t.id)
+                .collect())
         }
         // YTM_LAG_MODE=edit: one edit of the Liked Music playlist taking the entries out.
         let edit = std::env::var("YTM_LAG_MODE").is_ok_and(|m| m == "edit");
         let lm = crate::ytm::playlist(&api, "LM", true, None).await.unwrap();
         let before: Vec<String> = lm.tracks.iter().map(|t| t.id.clone()).collect();
         let pick: Vec<String> = before.iter().take(n).cloned().collect();
-        let sets: Vec<(String, String)> = lm.tracks.iter().zip(&lm.set_ids).take(n).filter_map(|(t, s)| Some((t.id.clone(), s.clone()?))).collect();
-        println!("Liked Music lists {}; {} of the newest {n} have entry ids", before.len(), sets.len());
+        let sets: Vec<(String, String)> = lm
+            .tracks
+            .iter()
+            .zip(&lm.set_ids)
+            .take(n)
+            .filter_map(|(t, s)| Some((t.id.clone(), s.clone()?)))
+            .collect();
+        println!(
+            "Liked Music lists {}; {} of the newest {n} have entry ids",
+            before.len(),
+            sets.len()
+        );
         let t = Instant::now();
         if edit {
             println!("one playlist edit removing {}", sets.len());
@@ -1696,7 +2353,11 @@ mod live {
             match listed(&api).await {
                 Ok(now) => {
                     let left = pick.iter().filter(|id| now.contains(id)).count();
-                    println!("{:?}: Liked Music lists {}, {left} of the {n} still in it", t.elapsed(), now.len());
+                    println!(
+                        "{:?}: Liked Music lists {}, {left} of the {n} still in it",
+                        t.elapsed(),
+                        now.len()
+                    );
                     if left == 0 {
                         break;
                     }
@@ -1715,7 +2376,11 @@ mod live {
             tokio::time::sleep(Duration::from_secs(5)).await;
             if let Ok(now) = listed(&api).await {
                 let top: Vec<String> = now.iter().take(n).cloned().collect();
-                println!("restore: top {n} match before: {}, listed {}", top == pick, now.len());
+                println!(
+                    "restore: top {n} match before: {}, listed {}",
+                    top == pick,
+                    now.len()
+                );
                 if top == pick {
                     break;
                 }
@@ -1727,22 +2392,44 @@ mod live {
     #[tokio::test]
     #[ignore]
     async fn matching_live() {
-        let dir = directories::ProjectDirs::from("", "", "ytm-rs").unwrap().data_dir().to_path_buf();
+        let dir = directories::ProjectDirs::from("", "", "ytm-rs")
+            .unwrap()
+            .data_dir()
+            .to_path_buf();
         let api = crate::ytmapi::Api::new(&dir);
         assert!(api.account().is_some(), "not signed in");
         let songs: &[(&str, &[&str])] = &[
             ("GO (feat. Juice WRLD)", &["The Kid LAROI", "Juice WRLD"]),
-            ("Drunk And Nasty (feat. Sharc)", &["Pi'erre Bourne", "Sharc"]),
-            ("Miss The Rage (feat. Playboi Carti)", &["Trippie Redd", "Playboi Carti"]),
-            ("Nuketown (feat. Juice WRLD)", &["Ski Mask The Slump God", "Juice WRLD"]),
+            (
+                "Drunk And Nasty (feat. Sharc)",
+                &["Pi'erre Bourne", "Sharc"],
+            ),
+            (
+                "Miss The Rage (feat. Playboi Carti)",
+                &["Trippie Redd", "Playboi Carti"],
+            ),
+            (
+                "Nuketown (feat. Juice WRLD)",
+                &["Ski Mask The Slump God", "Juice WRLD"],
+            ),
             ("One Dance", &["Drake", "Wizkid", "Kyla"]),
             ("Shinunoga E-Wa", &["Fujii Kaze"]),
         ];
         let mut sure = 0;
         for (name, artists) in songs {
-            let t = super::Track { name: name.to_string(), artists: artists.iter().map(|a| a.to_string()).collect(), local: false, art: None, duration: None };
+            let t = super::Track {
+                name: name.to_string(),
+                artists: artists.iter().map(|a| a.to_string()).collect(),
+                local: false,
+                art: None,
+                duration: None,
+            };
             let r = super::search_song(&api, &t).await.unwrap();
-            println!("{name} -> {:?}", r.as_ref().map(|(h, s)| (h.title.clone(), h.artist_line(), *s)));
+            println!(
+                "{name} -> {:?}",
+                r.as_ref()
+                    .map(|(h, s)| (h.title.clone(), h.artist_line(), *s))
+            );
             sure += r.is_some_and(|(_, s)| s) as usize;
         }
         assert_eq!(sure, songs.len());
@@ -1758,7 +2445,11 @@ mod live {
         for limit in [100, 1000, 20_000] {
             let t = std::time::Instant::now();
             match crate::ytm::playlist(&api, "LM", true, Some(limit)).await {
-                Ok(p) => println!("limit {limit}: {} tracks in {:?}", p.tracks.len(), t.elapsed()),
+                Ok(p) => println!(
+                    "limit {limit}: {} tracks in {:?}",
+                    p.tracks.len(),
+                    t.elapsed()
+                ),
                 Err(e) => println!("limit {limit}: {e:#}"),
             }
         }

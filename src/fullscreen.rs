@@ -62,13 +62,17 @@ mod imp {
 
     use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::{
-        CreateRoundRectRgn, CreateSolidBrush, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromRect, MonitorFromWindow, RDW_ALLCHILDREN, RDW_ERASE,
-        RDW_FRAME, RDW_INVALIDATE, RedrawWindow, SetWindowRgn,
+        CreateRoundRectRgn, CreateSolidBrush, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST,
+        MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromRect, MonitorFromWindow, RDW_ALLCHILDREN,
+        RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RedrawWindow, SetWindowRgn,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GCLP_HBRBACKGROUND, GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetWindowLongW, GetWindowPlacement, IsZoomed, SW_RESTORE, ShowWindow, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOCOPYBITS,
-        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetClassLongPtrW, SetWindowLongW, SetWindowPlacement, SetWindowPos, WINDOWPLACEMENT, WM_SETREDRAW, WS_CAPTION, WS_EX_CLIENTEDGE,
-        WS_EX_DLGMODALFRAME, WS_EX_STATICEDGE, WS_EX_WINDOWEDGE, WS_MAXIMIZE, WS_THICKFRAME,
+        GCLP_HBRBACKGROUND, GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetWindowLongW,
+        GetWindowPlacement, IsZoomed, SW_RESTORE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOCOPYBITS,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetClassLongPtrW, SetWindowLongW,
+        SetWindowPlacement, SetWindowPos, ShowWindow, WINDOWPLACEMENT, WM_SETREDRAW, WS_CAPTION,
+        WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_STATICEDGE, WS_EX_WINDOWEDGE, WS_MAXIMIZE,
+        WS_THICKFRAME,
     };
 
     static WINDOW: OnceLock<usize> = OnceLock::new();
@@ -99,16 +103,34 @@ mod imp {
 
     pub fn work_area() -> Option<egui::Rect> {
         let &h = WINDOW.get()?;
-        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
         // SAFETY: the app's own window; `info` is ours and sized.
-        unsafe { GetMonitorInfoW(MonitorFromWindow(HWND(h as *mut _), MONITOR_DEFAULTTONEAREST), &mut info) }.as_bool().then(|| {
+        unsafe {
+            GetMonitorInfoW(
+                MonitorFromWindow(HWND(h as *mut _), MONITOR_DEFAULTTONEAREST),
+                &mut info,
+            )
+        }
+        .as_bool()
+        .then(|| {
             let r = info.rcWork;
-            egui::Rect::from_min_max(egui::pos2(r.left as f32, r.top as f32), egui::pos2(r.right as f32, r.bottom as f32))
+            egui::Rect::from_min_max(
+                egui::pos2(r.left as f32, r.top as f32),
+                egui::pos2(r.right as f32, r.bottom as f32),
+            )
         })
     }
 
     pub fn on_a_monitor(rect: egui::Rect) -> bool {
-        let r = RECT { left: rect.left() as i32, top: rect.top() as i32, right: rect.right() as i32, bottom: rect.bottom() as i32 };
+        let r = RECT {
+            left: rect.left() as i32,
+            top: rect.top() as i32,
+            right: rect.right() as i32,
+            bottom: rect.bottom() as i32,
+        };
         // SAFETY: plain query.
         !unsafe { MonitorFromRect(&r, MONITOR_DEFAULTTONULL) }.is_invalid()
     }
@@ -157,10 +179,17 @@ mod imp {
             if on {
                 let style = GetWindowLongW(hwnd, GWL_STYLE);
                 let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE);
-                let mut placement = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+                let mut placement = WINDOWPLACEMENT {
+                    length: size_of::<WINDOWPLACEMENT>() as u32,
+                    ..Default::default()
+                };
                 let _ = GetWindowPlacement(hwnd, &mut placement);
-                let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-                let _ = GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info);
+                let mut info = MONITORINFO {
+                    cbSize: size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                let _ =
+                    GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info);
                 let r = info.rcMonitor;
                 // winit keeps a maximized window without the system frame (the app's own
                 // title bar) to the work area, which would leave the taskbar's strip out:
@@ -168,22 +197,52 @@ mod imp {
                 if IsZoomed(hwnd).as_bool() {
                     let _ = ShowWindow(hwnd, SW_RESTORE);
                 }
-                SetWindowLongW(hwnd, GWL_STYLE, style & !((WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZE).0 as i32));
-                let edges = WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE;
+                SetWindowLongW(
+                    hwnd,
+                    GWL_STYLE,
+                    style & !((WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZE).0 as i32),
+                );
+                let edges =
+                    WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE;
                 SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style & !(edges.0 as i32));
                 // No copying the old picture to its old spot: until the app draws a frame
                 // at the new size, the window shows its plain dark background.
                 let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_NOCOPYBITS;
-                let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top + 1, flags);
-                *saved = Some(Saved { style, ex_style, placement });
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top + 1,
+                    flags,
+                );
+                *saved = Some(Saved {
+                    style,
+                    ex_style,
+                    placement,
+                });
             } else if let Some(s) = saved.take() {
                 SetWindowLongW(hwnd, GWL_STYLE, s.style);
                 SetWindowLongW(hwnd, GWL_EXSTYLE, s.ex_style);
                 let _ = SetWindowPlacement(hwnd, &s.placement);
-                let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
             }
             SendMessageW(hwnd, WM_SETREDRAW, Some(WPARAM(1)), Some(LPARAM(0)));
-            let _ = RedrawWindow(Some(hwnd), None, None, RDW_ERASE | RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN);
+            let _ = RedrawWindow(
+                Some(hwnd),
+                None,
+                None,
+                RDW_ERASE | RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN,
+            );
         }
         true
     }

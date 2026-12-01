@@ -18,6 +18,36 @@ pub struct Stream {
     pub loudness_db: Option<f32>,
     /// Opus in WebM; otherwise AAC in MP4.
     pub opus: bool,
+    /// Source-reported average bitrate when available, otherwise nominal bitrate.
+    pub bitrate_kbps: Option<u32>,
+}
+
+pub(crate) fn reported_bitrate(format: &Value) -> Option<u32> {
+    format["averageBitrate"]
+        .as_u64()
+        .filter(|v| *v > 0)
+        .or_else(|| format["bitrate"].as_u64().filter(|v| *v > 0))
+        .and_then(|v| u32::try_from(v / 1000).ok())
+        .filter(|v| *v > 0)
+}
+
+#[cfg(test)]
+mod build4_bitrate_tests {
+    use super::*;
+
+    #[test]
+    fn uses_reported_bitrate_without_inventing_premium_quality() {
+        assert_eq!(
+            reported_bitrate(&json!({"averageBitrate": 246000, "bitrate": 256000})),
+            Some(246)
+        );
+        assert_eq!(reported_bitrate(&json!({"bitrate": 128000})), Some(128));
+        assert_eq!(
+            reported_bitrate(&json!({"averageBitrate": 0, "bitrate": 159000})),
+            Some(159)
+        );
+        assert_eq!(reported_bitrate(&json!({})), None);
+    }
 }
 
 /// A format's loudness relative to YouTube's target, falling back to the track-level
@@ -25,7 +55,9 @@ pub struct Stream {
 pub fn loudness(resp: &Value, format: &Value) -> Option<f32> {
     format["loudnessDb"].as_f64().map(|v| v as f32).or_else(|| {
         let a = &resp["playerConfig"]["audioConfig"];
-        let track = a["trackAbsoluteLoudnessLkfs"].as_f64().or_else(|| a["perceptualLoudnessDb"].as_f64())?;
+        let track = a["trackAbsoluteLoudnessLkfs"]
+            .as_f64()
+            .or_else(|| a["perceptualLoudnessDb"].as_f64())?;
         Some((track - a["loudnessTargetLkfs"].as_f64().unwrap_or(-14.0)) as f32)
     })
 }
@@ -68,7 +100,12 @@ pub async fn album_queue(http: &reqwest::Client, playlist_id: &str) -> anyhow::R
 }
 
 /// `opus`: Opus (itag 251, about 130-160 kbps) when the song has it, else AAC.
-pub async fn audio_stream(http: &reqwest::Client, video_id: &str, visitor_data: &str, opus: bool) -> anyhow::Result<Stream> {
+pub async fn audio_stream(
+    http: &reqwest::Client,
+    video_id: &str,
+    visitor_data: &str,
+    opus: bool,
+) -> anyhow::Result<Stream> {
     let body = json!({
         "context": {"client": {
             "clientName": "VISIONOS",
@@ -110,19 +147,33 @@ pub async fn audio_stream(http: &reqwest::Client, video_id: &str, visitor_data: 
         );
     }
     // Opus in WebM (251) when asked for; AAC-LC in MP4 (140), HE-AAC (139) as fallbacks.
-    let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let formats = resp["streamingData"]["adaptiveFormats"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
     let itags: &[u64] = if opus { &[251, 140, 139] } else { &[140, 139] };
     itags
         .iter()
         .find_map(|itag| {
             let f = formats.iter().find(|f| f["itag"] == *itag)?;
-            log::info!("visionOS: {video_id} itag {itag} ({} kbps)", f["averageBitrate"].as_u64().or(f["bitrate"].as_u64()).unwrap_or(0) / 1000);
+            log::info!(
+                "visionOS: {video_id} itag {itag} ({} kbps)",
+                f["averageBitrate"]
+                    .as_u64()
+                    .or(f["bitrate"].as_u64())
+                    .unwrap_or(0)
+                    / 1000
+            );
             Some(Stream {
                 url: f["url"].as_str()?.to_owned(),
                 size: f["contentLength"].as_str()?.parse().ok()?,
-                duration_ms: f["approxDurationMs"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0),
+                duration_ms: f["approxDurationMs"]
+                    .as_str()
+                    .and_then(|d| d.parse().ok())
+                    .unwrap_or(0),
                 loudness_db: loudness(&resp, f),
                 opus: *itag == 251,
+                bitrate_kbps: reported_bitrate(f),
             })
         })
         .ok_or_else(|| anyhow::anyhow!("no audio stream in visionOS player response"))

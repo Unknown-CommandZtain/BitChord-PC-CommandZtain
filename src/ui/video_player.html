@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CommandZtain IFrame Test</title>
+<style>
+  body {
+    background:#14171c; color:#fff;
+    font:15px system-ui; margin:20px;
+  }
+  h2 { margin:0 0 12px; }
+  .frame {
+    position:relative; width:100%;
+    aspect-ratio:16/9; background:#000;
+  }
+  #player {
+    position:absolute; inset:0;
+    width:100%; height:100%;
+  }
+  button {
+    margin:12px 8px 0 0;
+    padding:9px 18px;
+    background:#303843; color:#fff;
+    border:0; border-radius:7px; cursor:pointer;
+  }
+  #status { color:#b9d9ff; margin-top:15px; }
+</style>
+<style>html,body{height:100%;margin:0;overflow:hidden;background:#000}.frame{height:100%;aspect-ratio:auto}h2,button,#status{display:none}</style><!-- COMMANDZTAIN_YT_ERROR_DIAGNOSTICS_V1 -->
+<style>
+#cz-yt-diagnostic { display:none; position:absolute; z-index:2147483647;
+  left:12px; right:12px; bottom:12px; padding:10px 14px; border-radius:8px;
+  background:rgba(10,12,18,.94); color:#fff; font:13px/1.4 system-ui;
+  box-shadow:0 2px 12px rgba(0,0,0,.5); pointer-events:none; }
+</style>
+<style id="cz-host-fullscreen-style">
+/* YouTube-style fullscreen toggle, placed above the cross-origin player's
+   lower-right controls rather than obscuring the channel title or the
+   bottom-row YouTube/More videos branding. */
+#cz-host-fullscreen-toggle {
+  position: fixed; right: 16px; bottom: 96px; z-index: 2147483646;
+  display: flex; align-items: center; justify-content: center;
+  box-sizing: border-box; width: 40px; height: 40px;
+  margin: 0; padding: 0;
+  color: #fff; background: rgba(19, 22, 28, .76);
+  border: 1px solid rgba(255,255,255,.34); border-radius: 7px;
+  cursor: pointer; opacity: .88;
+  transition: opacity 180ms ease, visibility 180ms ease, background 180ms ease;
+}
+#cz-host-fullscreen-toggle svg {
+  display: block; width: 22px; height: 22px;
+  fill: none; stroke: currentColor; stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round;
+  pointer-events: none;
+}
+#cz-host-fullscreen-toggle[aria-pressed="false"] .cz-icon-exit,
+#cz-host-fullscreen-toggle[aria-pressed="true"] .cz-icon-enter { display: none; }
+/* Hidden controls never steal clicks from the iframe. */
+#cz-host-fullscreen-toggle.cz-host-hidden {
+  opacity: 0; visibility: hidden; pointer-events: none;
+}
+/* Only the 58 x 58px button neighborhood becomes interactive while hidden.
+   Keep its lower edge above the seek bar / YouTube controls. */
+#cz-host-fullscreen-reveal {
+  position: fixed; right: 7px; bottom: 87px;
+  width: 58px; height: 58px; z-index: 2147483645;
+  pointer-events: none; background: transparent;
+}
+#cz-host-fullscreen-reveal.cz-host-active { pointer-events: auto; }
+#cz-host-fullscreen-toggle:hover,
+#cz-host-fullscreen-toggle:focus-visible {
+  background: rgba(40,46,56,.96); opacity: 1;
+}
+#cz-host-fullscreen-toggle:focus-visible {
+  outline: 2px solid #9bd3ff; outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  #cz-host-fullscreen-toggle { transition: none; }
+}
+</style>
+</head>
+
+<body>
+<h2>CommandZtain - YouTube IFrame Test</h2>
+<div class="frame"><div id="player"></div></div>
+<div id="cz-yt-diagnostic" role="status" aria-live="polite"></div>
+<button id="cz-host-fullscreen-toggle" type="button"
+  onclick="czSetHostFullscreen(!czHostFullscreen)" aria-label="Enter fullscreen" aria-pressed="false">
+  <svg class="cz-icon-enter" viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M8 3H3v5 M16 3h5v5 M3 16v5h5 M21 16v5h-5" />
+  </svg>
+  <svg class="cz-icon-exit" viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M3 9h6V3 M21 9h-6V3 M3 15h6v6 M21 15h-6v6" />
+  </svg>
+</button>
+<div id="cz-host-fullscreen-reveal" aria-hidden="true"
+  onpointerenter="czShowHostFullscreenButton()"
+  onpointermove="czShowHostFullscreenButton()"></div>
+
+
+<button onclick="control('play')">Play</button>
+<button onclick="control('pause')">Pause</button>
+<button onclick="control('restart')">Restart</button>
+
+<div id="status">Loading YouTube Player API...</div>
+
+<script>
+let player = null;
+let ready = false;
+
+// COMMANDZTAIN_FULLSCREEN_NATIVE_ONLY_V2
+// YouTube keeps internal fullscreen state in the cross-origin iframe. Avoid
+// toggling its HTML fullscreen then toggling the native window, which can
+// leave the YouTube fullscreen button stuck after the first exit.
+// The native CommandZtain window is the only fullscreen owner.
+let czHostFullscreen = false;
+const CZ_FULLSCREEN_IDLE_MS = 3000;
+let czFullscreenIdleTimer = null;
+
+// The YouTube iframe is cross-origin, so its mouse movements do not reliably
+// reach the host page. The small bottom-right reveal zone restores the button in both embedded and
+// fullscreen playback, without covering the YouTube title or settings/CC.
+function czShowHostFullscreenButton() {
+  const button = document.getElementById("cz-host-fullscreen-toggle");
+  if (!button) return;
+  if (czFullscreenIdleTimer !== null) {
+    clearTimeout(czFullscreenIdleTimer);
+    czFullscreenIdleTimer = null;
+  }
+  button.classList.remove("cz-host-hidden");
+  const reveal = document.getElementById("cz-host-fullscreen-reveal");
+  if (reveal) reveal.classList.remove("cz-host-active");
+  czFullscreenIdleTimer = setTimeout(() => {
+    czFullscreenIdleTimer = null;
+    // Keep the escape control operable while the pointer or keyboard is on it.
+    if (button.matches(":hover") || button.matches(":focus-visible")) {
+      czShowHostFullscreenButton();
+      return;
+    }
+    button.classList.add("cz-host-hidden");
+    if (reveal) reveal.classList.add("cz-host-active");
+  }, CZ_FULLSCREEN_IDLE_MS);
+}
+
+// Host-level moves are detectable in both modes; iframe moves are not.
+document.addEventListener("pointermove", () => {
+  czShowHostFullscreenButton();
+}, { passive: true });
+
+function czUpdateHostFullscreenButton() {
+  const button = document.getElementById("cz-host-fullscreen-toggle");
+  if (!button) return;
+  // The button is icon-only so it fits the standard video control corner.
+  // Keep its actual name in title/aria-label for accessibility and tooltips.
+  button.title = czHostFullscreen ? "Exit fullscreen (Esc)" : "Enter fullscreen";
+  button.setAttribute("aria-label", button.title);
+  button.setAttribute("aria-pressed", czHostFullscreen ? "true" : "false");
+  const hotzone = document.getElementById("cz-host-fullscreen-reveal");
+  if (hotzone) hotzone.classList.toggle("cz-host-active", button.classList.contains("cz-host-hidden"));
+  czShowHostFullscreenButton();
+}
+
+function czSetHostFullscreen(enabled, notify = true) {
+  const next = Boolean(enabled);
+  if (next === czHostFullscreen) {
+    czUpdateHostFullscreenButton();
+    return;
+  }
+  czHostFullscreen = next;
+  czUpdateHostFullscreenButton();
+  if (notify && window.ipc && typeof window.ipc.postMessage === "function") {
+    window.ipc.postMessage("fullscreen:" + (next ? "1" : "0"));
+  }
+}
+
+// Only a legacy/unexpected HTML fullscreen needs restoring. Do not send a
+// native fullscreen request from this event: our own toggle handles that.
+document.addEventListener("fullscreenchange", () => {
+  if (document.fullscreenElement && typeof document.exitFullscreen === "function") {
+    Promise.resolve(document.exitFullscreen()).catch(error => {
+      console.warn("CommandZtain: HTML fullscreen could not be exited", error);
+    });
+  }
+});
+
+window.addEventListener("keydown", event => {
+  if (event.key === "Escape" && czHostFullscreen) {
+    event.preventDefault();
+    czSetHostFullscreen(false);
+  }
+});
+
+function status(message) {
+  document.getElementById("status").textContent = message;
+  console.log(message);
+}
+
+// COMMANDZTAIN_HTML_AUTONEXT_V3: the YouTube player is the source of truth for Ended.
+// Rust supplies a validated queue snapshot; playback must not wait for an egui frame.
+function commandZtainAdvanceOnEnded() {
+  if (window.__czAutoplay !== true || !Array.isArray(window.__czQueue)) return false;
+  if (!player || typeof player.loadVideoById !== "function") return false;
+  if (window.__czAutonextInFlight) return false;
+
+  const index = Number(window.__czQueueIndex);
+  if (!Number.isSafeInteger(index) || index < 0) return false;
+  const currentId = window.__czQueue[index];
+  const nextIndex = index + 1;
+  const nextId = window.__czQueue[nextIndex];
+  if (!/^[A-Za-z0-9_-]{11}$/.test(nextId || "")) return false;
+
+  // Ignore obsolete Ended events from videos replaced manually by the user.
+  let actualId = "";
+  try { actualId = player.getVideoData()?.video_id || ""; } catch (_) { }
+  if (actualId && actualId !== currentId) return false;
+
+  window.__czAutonextInFlight = true;
+  window.__czQueueIndex = nextIndex;
+  try {
+    player.loadVideoById(nextId);
+    if (window.ipc && typeof window.ipc.postMessage === "function") {
+      window.ipc.postMessage("autonext:" + nextIndex + ":" + nextId);
+    }
+    status("Automatically advancing to next queued video.");
+    return true;
+  } catch (error) {
+    window.__czQueueIndex = index;
+    window.__czAutonextInFlight = false;
+    console.warn("CommandZtain autoplay advance failed", error);
+    return false; // retain Rust's existing state:0 fallback
+  }
+}
+
+// COMMANDZTAIN_RESTRICTED_VIDEO_FALLBACK_V1
+// Respect YouTube's embed restrictions. Skip only unavailable entries from the
+// application's own queue, and stop after five failed entries in a row.
+const CZ_RESTRICTED_SKIP_LIMIT = 5;
+function czValidId(value) {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{11}$/.test(value);
+}
+function czErrorDescription(code) {
+  return ({
+    "2": "Invalid video identifier or player parameter",
+    "5": "HTML5 player could not play this content",
+    "100": "This video is unavailable, private, or removed",
+    "101": "The video owner does not permit embedded playback",
+    "150": "The video owner does not permit embedded playback",
+    "153": "YouTube could not verify the embedded player's origin"
+  })[code] || "YouTube playback failed";
+}
+function czShowRestrictedError(code, videoId) {
+  const notice = document.getElementById("cz-yt-diagnostic");
+  if (!notice) return;
+  notice.replaceChildren();
+  notice.style.display = "block";
+  notice.style.pointerEvents = "auto";
+  notice.style.padding = "12px 14px";
+  const message = document.createElement("div");
+  message.textContent = "YouTube error " + code + ": " + czErrorDescription(code) +
+    ". Playback has stopped. ";
+  notice.appendChild(message);
+  if (czValidId(videoId)) {
+    const link = document.createElement("a");
+    link.textContent = "Watch on YouTube";
+    link.href = "https://www.youtube.com/watch?v=" + videoId;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.style.cssText = "display:inline-block;margin-top:8px;padding:7px 12px;" +
+      "border-radius:6px;background:#fff;color:#111;text-decoration:none;" +
+      "font-weight:600;pointer-events:auto;";
+    link.addEventListener("click", function(ev) {
+      if (window.ipc && typeof window.ipc.postMessage === "function") {
+        ev.preventDefault();
+        window.ipc.postMessage("open-youtube:" + videoId);
+      }
+    });
+    notice.appendChild(link);
+  }
+}
+function czHandleYouTubeError(event) {
+  const code = String(event.data);
+  let currentId = "";
+  try { currentId = player?.getVideoData?.()?.video_id || ""; } catch (_) {}
+  const queueIndex = Number(window.__czQueueIndex);
+  const queuedId = Array.isArray(window.__czQueue) && Number.isSafeInteger(queueIndex)
+    ? window.__czQueue[queueIndex] : "";
+  const selectedId = new URLSearchParams(location.search).get("v") || "";
+  const id = [currentId, queuedId, selectedId].find(czValidId) || "";
+  // COMMANDZTAIN_RESTRICTED_SEARCH_UX_V1
+  // Cache only confirmed 101/150 embed restrictions (not error 153).
+  if ((code === "101" || code === "150") && czValidId(id) &&
+      window.ipc && typeof window.ipc.postMessage === "function") {
+    window.ipc.postMessage("restricted-video:" + id);
+  }
+  const restricted = code === "101" || code === "150" || code === "100";
+  const attemptKey = String(queueIndex) + ":" + id + ":" + code;
+  if (window.__czLastFailedAttempt === attemptKey) return;
+  window.__czLastFailedAttempt = attemptKey;
+  // Clear stale media-player and Discord "Playing" indicators immediately.
+  if (window.ipc && typeof window.ipc.postMessage === "function") {
+    window.ipc.postMessage("state:-2");
+  }
+  // Never try to skip an old/stale event, or treat 153 as a video restriction.
+  const queueMatches = czValidId(id) && id === queuedId;
+  if (restricted && queueMatches && window.__czAutoplay === true &&
+      (window.__czUnavailableStreak || 0) < CZ_RESTRICTED_SKIP_LIMIT) {
+    // A previous auto-next may have loaded a video that failed before Playing.
+    window.__czAutonextInFlight = false;
+    if (commandZtainAdvanceOnEnded()) {
+      window.__czUnavailableStreak = (window.__czUnavailableStreak || 0) + 1;
+      window.__czBlockedTerminal = false;
+      console.warn("CommandZtain skipped unavailable video", id, code,
+                   "consecutive skips", window.__czUnavailableStreak);
+      return;
+    }
+  }
+  window.__czAutonextInFlight = false;
+  window.__czBlockedTerminal = true;
+  czShowRestrictedError(code, id);
+  status("YouTube video unavailable (" + code + ")");
+  console.warn("CommandZtain video not embeddable", id, code);
+}
+function onYouTubeIframeAPIReady() {
+  player = new YT.Player("player", {
+    width: "100%",
+    height: "100%",
+    videoId: (new URLSearchParams(location.search).get("v") || "M7lc1UVf-VE"),
+    playerVars: {
+      fs: 0, // Native CommandZtain fullscreen toggle owns the window
+      playsinline: 1,
+      origin: window.location.origin
+    },
+    events: {
+      onReady: function() {
+        ready = true;
+        status("Player ready. Press Play.");
+        if (new URLSearchParams(location.search).get("autoplay") === "1") {
+          player.playVideo();
+        }
+      },
+      onStateChange: function(event) {
+        if (event.data === 1) {
+          const notice = document.getElementById("cz-yt-diagnostic");
+          if (notice) notice.style.display = "none";
+        }
+        const states = {
+          "-1": "Not started",
+          "0": "Ended",
+          "1": "Playing",
+          "2": "Paused",
+          "3": "Buffering",
+          "5": "Video cued"
+        };
+        if (event.data === 1) {
+          window.__czUnavailableStreak = 0;
+          window.__czLastFailedAttempt = null;
+          window.__czBlockedTerminal = false;
+        }
+        // A failed video can emit Ended after Error. Do not accidentally skip
+        // another video after the stop/limit has been reached.
+        if (event.data === 0 && window.__czBlockedTerminal) return;
+        if (event.data === 1) window.__czAutonextInFlight = false;
+        if (event.data === 0 && (window.__czAutonextInFlight || commandZtainAdvanceOnEnded())) return;
+        status(states[event.data] || "State: " + event.data);
+        if (window.ipc) window.ipc.postMessage("state:" + event.data);
+      },
+      onError: function(event) {
+        czHandleYouTubeError(event);
+      },
+      onAutoplayBlocked: function() {
+        status("Autoplay blocked. Click Play manually.");
+      }
+    }
+  });
+}
+
+function control(action) {
+  if (!ready || !player) {
+    status("Player is not ready yet.");
+    return;
+  }
+  if (action === "play") player.playVideo();
+  if (action === "pause") player.pauseVideo();
+  if (action === "restart") player.seekTo(0, true);
+}
+
+const script = document.createElement("script");
+script.src = "https://www.youtube.com/iframe_api";
+script.onerror = () => status("Failed to load YouTube API.");
+document.head.appendChild(script);
+</script>
+</body>
+</html>

@@ -205,7 +205,17 @@ struct Gl {
     loc: [Option<glow::UniformLocation>; 9],
 }
 
-const UNIFORMS: [&str; 9] = ["u_a", "u_b", "u_blend", "u_time", "u_intensity", "u_scale", "u_saturation", "u_dim", "u_resolution"];
+const UNIFORMS: [&str; 9] = [
+    "u_a",
+    "u_b",
+    "u_blend",
+    "u_time",
+    "u_intensity",
+    "u_scale",
+    "u_saturation",
+    "u_dim",
+    "u_resolution",
+];
 
 /// The wgpu side, kept in egui-wgpu's callback resources.
 struct Wgpu {
@@ -228,7 +238,10 @@ pub struct Background {
 impl Background {
     pub fn new_wgpu(rs: &eframe::egui_wgpu::RenderState) -> Self {
         let device = &rs.device;
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("background"), source: wgpu::ShaderSource::Wgsl(WGSL.into()) });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("background"),
+            source: wgpu::ShaderSource::Wgsl(WGSL.into()),
+        });
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("background uniforms"),
             size: 32,
@@ -251,26 +264,48 @@ impl Background {
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
                     visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
                     count: None,
                 },
                 texture(1),
                 texture(2),
-                wgpu::BindGroupLayoutEntry { binding: 3, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("background"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("background"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("background"),
             layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_main"), buffers: &[], compilation_options: Default::default() },
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
                 module: &module,
                 entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState { format: rs.target_format, blend: Some(wgpu::BlendState::REPLACE), write_mask: wgpu::ColorWrites::ALL })],
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: rs.target_format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
                 compilation_options: Default::default(),
             }),
             multiview_mask: None,
@@ -279,7 +314,11 @@ impl Background {
         let tex = [0, 1].map(|_| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("background art"),
-                size: wgpu::Extent3d { width: SIZE, height: SIZE, depth_or_array_layers: 1 },
+                size: wgpu::Extent3d {
+                    width: SIZE,
+                    height: SIZE,
+                    depth_or_array_layers: 1,
+                },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
@@ -300,10 +339,22 @@ impl Background {
                 label: Some("background"),
                 layout: &layout,
                 entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&views[i]) },
-                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&views[i ^ 1]) },
-                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&sampler) },
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniforms.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&views[i]),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&views[i ^ 1]),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::Sampler(&sampler),
+                    },
                 ],
             })
         });
@@ -312,8 +363,18 @@ impl Background {
         for t in &tex {
             upload_wgpu(&rs.queue, t, &idle);
         }
-        rs.renderer.write().callback_resources.insert(Wgpu { pipeline, uniforms, tex, groups, cur: 0 });
-        Self { gl: Default::default(), pending: Default::default(), wgpu: true }
+        rs.renderer.write().callback_resources.insert(Wgpu {
+            pipeline,
+            uniforms,
+            tex,
+            groups,
+            cur: 0,
+        });
+        Self {
+            gl: Default::default(),
+            pending: Default::default(),
+            wgpu: true,
+        }
     }
 
     pub fn new(gl: &glow::Context) -> anyhow::Result<Self> {
@@ -331,16 +392,27 @@ impl Background {
         unsafe {
             let program = gl.create_program().map_err(anyhow::Error::msg)?;
             let mut shaders = Vec::new();
-            for (kind, src) in [(glow::VERTEX_SHADER, VERTEX), (glow::FRAGMENT_SHADER, FRAGMENT)] {
+            for (kind, src) in [
+                (glow::VERTEX_SHADER, VERTEX),
+                (glow::FRAGMENT_SHADER, FRAGMENT),
+            ] {
                 let s = gl.create_shader(kind).map_err(anyhow::Error::msg)?;
                 gl.shader_source(s, &format!("{header}{src}"));
                 gl.compile_shader(s);
-                anyhow::ensure!(gl.get_shader_compile_status(s), "shader: {}", gl.get_shader_info_log(s));
+                anyhow::ensure!(
+                    gl.get_shader_compile_status(s),
+                    "shader: {}",
+                    gl.get_shader_info_log(s)
+                );
                 gl.attach_shader(program, s);
                 shaders.push(s);
             }
             gl.link_program(program);
-            anyhow::ensure!(gl.get_program_link_status(program), "link: {}", gl.get_program_info_log(program));
+            anyhow::ensure!(
+                gl.get_program_link_status(program),
+                "link: {}",
+                gl.get_program_info_log(program)
+            );
             for s in shaders {
                 gl.detach_shader(program, s);
                 gl.delete_shader(s);
@@ -362,7 +434,13 @@ impl Background {
             let tex = [mk()?, mk()?];
             let loc = UNIFORMS.map(|n| gl.get_uniform_location(program, n));
             let this = Self {
-                gl: Arc::new(Mutex::new(Some(Gl { program, vao, tex, cur: 0, loc }))),
+                gl: Arc::new(Mutex::new(Some(Gl {
+                    program,
+                    vao,
+                    tex,
+                    cur: 0,
+                    loc,
+                }))),
                 pending: Default::default(),
                 wgpu: false,
             };
@@ -382,7 +460,14 @@ impl Background {
 
     pub fn paint(&self, painter: &egui::Painter, rect: egui::Rect, p: Params) {
         if self.wgpu {
-            painter.add(eframe::egui_wgpu::Callback::new_paint_callback(rect, WgpuPaint { pending: self.pending.clone(), rect, p }));
+            painter.add(eframe::egui_wgpu::Callback::new_paint_callback(
+                rect,
+                WgpuPaint {
+                    pending: self.pending.clone(),
+                    rect,
+                    p,
+                },
+            ));
             return;
         }
         let (gl_state, pending) = (self.gl.clone(), self.pending.clone());
@@ -398,7 +483,17 @@ impl Background {
                 }
                 gl.use_program(Some(s.program));
                 gl.bind_vertex_array(Some(s.vao));
-                let [a, b, blend, time, intensity, scale, saturation, dim, resolution] = s.loc.each_ref();
+                let [
+                    a,
+                    b,
+                    blend,
+                    time,
+                    intensity,
+                    scale,
+                    saturation,
+                    dim,
+                    resolution,
+                ] = s.loc.each_ref();
                 gl.active_texture(glow::TEXTURE0);
                 gl.bind_texture(glow::TEXTURE_2D, Some(s.tex[s.cur]));
                 gl.uniform_1_i32(a.as_ref(), 0);
@@ -417,7 +512,10 @@ impl Background {
                 gl.draw_arrays(glow::TRIANGLES, 0, 3);
             }
         });
-        painter.add(egui::PaintCallback { rect, callback: Arc::new(cb) });
+        painter.add(egui::PaintCallback {
+            rect,
+            callback: Arc::new(cb),
+        });
     }
 
     pub fn destroy(&self, gl: &glow::Context) {
@@ -448,7 +546,9 @@ impl eframe::egui_wgpu::CallbackTrait for WgpuPaint {
         _encoder: &mut wgpu::CommandEncoder,
         resources: &mut eframe::egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
-        let Some(s) = resources.get_mut::<Wgpu>() else { return Vec::new() };
+        let Some(s) = resources.get_mut::<Wgpu>() else {
+            return Vec::new();
+        };
         if let Some(art) = self.pending.lock().unwrap().take() {
             // New art goes into the other slot; the app animates `blend` 0→1.
             s.cur ^= 1;
@@ -456,13 +556,33 @@ impl eframe::egui_wgpu::CallbackTrait for WgpuPaint {
         }
         let p = &self.p;
         let px = self.rect.size() * screen.pixels_per_point;
-        let u = [p.blend, p.time, p.intensity, p.scale, p.saturation, p.dim, px.x, px.y];
-        queue.write_buffer(&s.uniforms, 0, &u.iter().flat_map(|f| f.to_ne_bytes()).collect::<Vec<u8>>());
+        let u = [
+            p.blend,
+            p.time,
+            p.intensity,
+            p.scale,
+            p.saturation,
+            p.dim,
+            px.x,
+            px.y,
+        ];
+        queue.write_buffer(
+            &s.uniforms,
+            0,
+            &u.iter().flat_map(|f| f.to_ne_bytes()).collect::<Vec<u8>>(),
+        );
         Vec::new()
     }
 
-    fn paint(&self, _info: egui::PaintCallbackInfo, pass: &mut wgpu::RenderPass<'static>, resources: &eframe::egui_wgpu::CallbackResources) {
-        let Some(s) = resources.get::<Wgpu>() else { return };
+    fn paint(
+        &self,
+        _info: egui::PaintCallbackInfo,
+        pass: &mut wgpu::RenderPass<'static>,
+        resources: &eframe::egui_wgpu::CallbackResources,
+    ) {
+        let Some(s) = resources.get::<Wgpu>() else {
+            return;
+        };
         pass.set_pipeline(&s.pipeline);
         pass.set_bind_group(0, &s.groups[s.cur], &[]);
         pass.draw(0..3, 0..1);
@@ -471,10 +591,23 @@ impl eframe::egui_wgpu::CallbackTrait for WgpuPaint {
 
 fn upload_wgpu(queue: &wgpu::Queue, tex: &wgpu::Texture, art: &Art) {
     queue.write_texture(
-        wgpu::TexelCopyTextureInfo { texture: tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        wgpu::TexelCopyTextureInfo {
+            texture: tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
         &art.rgba,
-        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * SIZE), rows_per_image: Some(SIZE) },
-        wgpu::Extent3d { width: SIZE, height: SIZE, depth_or_array_layers: 1 },
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4 * SIZE),
+            rows_per_image: Some(SIZE),
+        },
+        wgpu::Extent3d {
+            width: SIZE,
+            height: SIZE,
+            depth_or_array_layers: 1,
+        },
     );
 }
 
@@ -492,5 +625,317 @@ unsafe fn upload(gl: &glow::Context, tex: glow::Texture, art: &Art) {
             glow::UNSIGNED_BYTE,
             glow::PixelUnpackData::Slice(Some(&art.rgba)),
         );
+    }
+}
+
+// RC1-F: optional OpenGL backdrop lens. The renderer's callback has already set
+// the viewport and clip rectangle, and restores egui's GL state after the callback.
+// Never read pixels back to the CPU or write outside the current UI framebuffer.
+const GLASS_W: i32 = 4096;
+const GLASS_H: i32 = 256;
+// Separate, bounded portrait texture for the reserved sidebar.
+const GLASS_TALL_W: i32 = 512;
+const GLASS_TALL_H: i32 = 2048;
+const GLASS_VS: &str = r#"#version 330 core
+out vec2 uv;
+void main() {
+    uv = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
+}
+"#;
+const GLASS_FS: &str = r#"#version 330 core
+in vec2 uv;
+out vec4 color;
+uniform sampler2D backdrop;
+uniform vec2 size_px;
+uniform float radius_px;
+uniform float scale_px;
+vec3 sample_at(vec2 p) {
+    return texture(backdrop, clamp(p, vec2(0.5), size_px - vec2(0.5)) / vec2(textureSize(backdrop, 0))).rgb;
+}
+void main() {
+    vec2 p = uv * size_px;
+    float r = min(radius_px, min(size_px.x, size_px.y) * 0.5);
+    vec2 q = abs(p - size_px * 0.5) - (size_px * 0.5 - r);
+    float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+    float coverage = 1.0 - smoothstep(-0.8, 0.8, d);
+    if (coverage <= 0.0) discard;
+    // Refraction follows the local rounded-box normal, not the center of
+    // the entire wide dock. This avoids stretching artwork horizontally.
+    float edge = 1.0 - smoothstep(0.0, 9.0 * scale_px, -d);
+    vec2 corner = max(q, vec2(0.0));
+    vec2 axis = length(corner) > 0.001 ? normalize(corner)
+        : (q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
+    vec2 normal = axis * sign(p - size_px * 0.5);
+    p -= normal * edge * 2.5 * scale_px;
+    // Continuous 13x13 Gaussian footprint, evaluated using 7x7 bilinear
+    // taps. Pair adjacent texels rather than sampling widely separated points:
+    // this removes repeated copies of sharp artwork/text from the sparse kernel.
+    // Keep offsets in physical pixels so HiDPI does not introduce sampling gaps.
+    const float offsets[7] = float[7](-5.368860, -3.415373, -1.463444, 0.0,
+                                       1.463444,  3.415373,  5.368860);
+    const float weights[7] = float[7](0.0607925, 0.1433472, 0.2308338, 0.1300529,
+                                       0.2308338, 0.1433472, 0.0607925);
+    vec3 c = vec3(0.0);
+    for (int iy = 0; iy < 7; ++iy) {
+        for (int ix = 0; ix < 7; ++ix) {
+            c += sample_at(p + vec2(offsets[ix], offsets[iy])) * weights[ix] * weights[iy];
+        }
+    }
+    float shine = edge * mix(0.015, 0.09, smoothstep(0.3, 1.0, uv.y));
+    c = mix(c, vec3(1.0), shine);
+    color = vec4(c * coverage, coverage);
+}
+"#;
+
+#[derive(Default)]
+struct GlassState {
+    resources: Option<GlassGl>,
+    failed: bool,
+}
+struct GlassGl {
+    program: glow::Program,
+    vao: glow::VertexArray,
+    texture: glow::Texture,
+    tall_texture: Option<glow::Texture>,
+    tall_attempted: bool,
+    loc: [Option<glow::UniformLocation>; 4],
+}
+#[derive(Default, Clone)]
+pub struct AdvancedGlass {
+    state: Arc<Mutex<GlassState>>,
+}
+impl AdvancedGlass {
+    pub fn available(&self) -> bool {
+        crate::renderer::active() == crate::renderer::Renderer::OpenGl
+            && std::env::var_os("YTM_NO_SHADER").is_none()
+            && self.state.lock().is_ok_and(|s| !s.failed)
+    }
+    pub fn paint(&self, painter: &egui::Painter, rect: egui::Rect, radius: f32) {
+        if !self.available() {
+            return;
+        }
+        let state = self.state.clone();
+        let cb = eframe::egui_glow::CallbackFn::new(move |info, painter| {
+            let vp = info.viewport_in_pixels();
+            let (x, y, w, h) = (vp.left_px, vp.from_bottom_px, vp.width_px, vp.height_px);
+            // A clipped/offscreen, unusually large or multisampled surface uses Standard.
+            let tall = h > GLASS_H;
+            let (limit_w, limit_h) = if tall {
+                (GLASS_TALL_W, GLASS_TALL_H)
+            } else {
+                (GLASS_W, GLASS_H)
+            };
+            if w <= 0
+                || h <= 0
+                || w > limit_w
+                || h > limit_h
+                || x < 0
+                || y < 0
+                || x + w > info.screen_size_px[0] as i32
+                || y + h > info.screen_size_px[1] as i32
+            {
+                return;
+            }
+            let gl = painter.gl();
+            let Ok(mut state) = state.lock() else {
+                return;
+            };
+            if state.failed {
+                return;
+            }
+            unsafe {
+                if gl.get_parameter_i32(glow::SAMPLES) > 0
+                    || gl.get_parameter_i32(glow::READ_FRAMEBUFFER_BINDING)
+                        != gl.get_parameter_i32(glow::DRAW_FRAMEBUFFER_BINDING)
+                    || gl.get_parameter_i32(glow::READ_BUFFER) == glow::NONE as i32
+                {
+                    return;
+                }
+            }
+            if state.resources.is_none() {
+                match GlassGl::new(gl) {
+                    Ok(g) => state.resources = Some(g),
+                    Err(_) => {
+                        state.failed = true;
+                        log::warn!("advanced glass unavailable; using standard surfaces");
+                        return;
+                    }
+                }
+            }
+            let Some(g) = state.resources.as_mut() else {
+                return;
+            };
+            unsafe {
+                if tall && !g.tall_attempted {
+                    g.tall_attempted = true;
+                    g.tall_texture = GlassGl::make_tall_texture(gl);
+                }
+                let texture = if tall {
+                    let Some(texture) = g.tall_texture else {
+                        return;
+                    };
+                    texture
+                } else {
+                    g.texture
+                };
+                gl.active_texture(glow::TEXTURE0);
+                gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+                gl.copy_tex_sub_image_2d(glow::TEXTURE_2D, 0, 0, 0, x, y, w, h);
+                if gl.get_error() != glow::NO_ERROR {
+                    state.failed = true;
+                    log::warn!("advanced glass backdrop copy failed; using standard surfaces");
+                    return;
+                }
+                gl.use_program(Some(g.program));
+                gl.bind_vertex_array(Some(g.vao));
+                gl.uniform_1_i32(g.loc[0].as_ref(), 0);
+                gl.uniform_2_f32(g.loc[1].as_ref(), w as f32, h as f32);
+                gl.uniform_1_f32(g.loc[2].as_ref(), radius * info.pixels_per_point);
+                gl.uniform_1_f32(g.loc[3].as_ref(), info.pixels_per_point.clamp(0.75, 2.0));
+                gl.draw_arrays(glow::TRIANGLES, 0, 3);
+            }
+        });
+        painter.add(egui::PaintCallback {
+            rect,
+            callback: Arc::new(cb),
+        });
+    }
+    pub fn destroy(&self, gl: &glow::Context) {
+        if let Ok(mut state) = self.state.lock() {
+            if let Some(g) = state.resources.take() {
+                unsafe {
+                    gl.delete_texture(g.texture);
+                    if let Some(texture) = g.tall_texture {
+                        gl.delete_texture(texture);
+                    }
+                    gl.delete_vertex_array(g.vao);
+                    gl.delete_program(g.program);
+                }
+            }
+        }
+    }
+}
+impl GlassGl {
+    // Allocate only when Advanced actually paints a tall surface. Failure is
+    // local to the sidebar; the horizontal glass texture remains usable.
+    unsafe fn make_tall_texture(gl: &glow::Context) -> Option<glow::Texture> {
+        unsafe {
+            if gl.get_parameter_i32(glow::MAX_TEXTURE_SIZE) < GLASS_TALL_H {
+                return None;
+            }
+            let texture = gl.create_texture().ok()?;
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+            for (p, v) in [
+                (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
+                (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
+                (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+                (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+            ] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, p, v as i32);
+            }
+            gl.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::RGBA8 as i32,
+                GLASS_TALL_W,
+                GLASS_TALL_H,
+                0,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelUnpackData::Slice(None),
+            );
+            if gl.get_error() != glow::NO_ERROR {
+                gl.delete_texture(texture);
+                return None;
+            }
+            Some(texture)
+        }
+    }
+    fn new(gl: &glow::Context) -> anyhow::Result<Self> {
+        unsafe {
+            anyhow::ensure!(
+                gl.get_parameter_i32(glow::MAX_TEXTURE_SIZE) >= GLASS_W,
+                "texture limit"
+            );
+            let program = gl.create_program().map_err(anyhow::Error::msg)?;
+            let mut shaders = Vec::new();
+            let compiled = (|| -> anyhow::Result<()> {
+                for (kind, source) in [
+                    (glow::VERTEX_SHADER, GLASS_VS),
+                    (glow::FRAGMENT_SHADER, GLASS_FS),
+                ] {
+                    let sh = gl.create_shader(kind).map_err(anyhow::Error::msg)?;
+                    shaders.push(sh);
+                    gl.shader_source(sh, source);
+                    gl.compile_shader(sh);
+                    anyhow::ensure!(gl.get_shader_compile_status(sh), "glass shader compilation");
+                    gl.attach_shader(program, sh);
+                }
+                gl.link_program(program);
+                anyhow::ensure!(gl.get_program_link_status(program), "glass shader link");
+                Ok(())
+            })();
+            for sh in shaders {
+                gl.delete_shader(sh);
+            }
+            if let Err(e) = compiled {
+                gl.delete_program(program);
+                return Err(e);
+            }
+            let vao = match gl.create_vertex_array() {
+                Ok(v) => v,
+                Err(e) => {
+                    gl.delete_program(program);
+                    return Err(anyhow::Error::msg(e));
+                }
+            };
+            let texture = match gl.create_texture() {
+                Ok(t) => t,
+                Err(e) => {
+                    gl.delete_vertex_array(vao);
+                    gl.delete_program(program);
+                    return Err(anyhow::Error::msg(e));
+                }
+            };
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+            for (p, v) in [
+                (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
+                (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
+                (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+                (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+            ] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, p, v as i32);
+            }
+            gl.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::RGBA8 as i32,
+                GLASS_W,
+                GLASS_H,
+                0,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelUnpackData::Slice(None),
+            );
+            if gl.get_error() != glow::NO_ERROR {
+                gl.delete_texture(texture);
+                gl.delete_vertex_array(vao);
+                gl.delete_program(program);
+                anyhow::bail!("glass texture allocation");
+            }
+            let loc = ["backdrop", "size_px", "radius_px", "scale_px"]
+                .map(|n| gl.get_uniform_location(program, n));
+            Ok(Self {
+                program,
+                vao,
+                texture,
+                tall_texture: None,
+                tall_attempted: false,
+                loc,
+            })
+        }
     }
 }

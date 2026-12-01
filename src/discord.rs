@@ -8,159 +8,118 @@
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
-use discord_rich_presence::activity::{Activity, ActivityType, Assets, Button, StatusDisplayType, Timestamps};
+use discord_rich_presence::activity::{
+    Activity, ActivityType, Assets, Button, StatusDisplayType, Timestamps,
+};
 use discord_rich_presence::{DiscordIpc, DiscordIpcClient};
 
 /// Application ID from the Discord Developer Portal. Its name is what Discord shows
 /// as "Listening to <name>" in the profile card.
-const CLIENT_ID: &str = "1521756469433991299";
+const CLIENT_ID: &str = "1576577699911311452";
+const LOGO_ASSET: &str = "icon";
 
 /// The name the profile card shows, in place of the Discord app's registered name.
-pub const APP_NAME: &str = "BitChord PC Continued";
+const APP_NAME: &str = "BitChord PC CommandZtain";
+pub const RELEASES_URL: &str =
+    "https://github.com/Unknown-CommandZtain/BitChord-PC-CommandZtain/releases";
+
+fn valid_application_id(id: &str) -> bool {
+    (17..=20).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn safe_https(url: &str) -> bool {
+    url.len() <= 2048
+        && url::Url::parse(url).is_ok_and(|u| {
+            u.scheme() == "https"
+                && u.host_str().is_some()
+                && u.username().is_empty()
+                && u.password().is_none()
+        })
+}
 
 const RETRY: Duration = Duration::from_secs(15);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ActivityTypeChoice {
-    Listening,
-    Playing,
-    Watching,
-    Competing,
-}
-
-impl ActivityTypeChoice {
-    pub const ALL: [Self; 4] = [
-        Self::Listening,
-        Self::Playing,
-        Self::Watching,
-        Self::Competing,
-    ];
-
-    pub fn label(&self) -> &'static str {
-        match self {
-            Self::Listening => "Listening",
-            Self::Playing => "Playing",
-            Self::Watching => "Watching",
-            Self::Competing => "Competing",
-        }
-    }
-
-    pub fn verb(&self) -> &'static str {
-        match self {
-            Self::Listening => "Listening to",
-            Self::Playing => "Playing",
-            Self::Watching => "Watching",
-            Self::Competing => "Competing in",
-        }
-    }
-
-    pub fn key(&self) -> &'static str {
-        match self {
-            Self::Listening => "listening",
-            Self::Playing => "playing",
-            Self::Watching => "watching",
-            Self::Competing => "competing",
-        }
-    }
-
-    pub fn from_key(key: &str) -> Self {
-        match key {
-            "playing" => Self::Playing,
-            "watching" => Self::Watching,
-            "competing" => Self::Competing,
-            _ => Self::Listening,
-        }
-    }
-
-    pub fn to_discord(&self) -> ActivityType {
-        match self {
-            Self::Listening => ActivityType::Listening,
-            Self::Playing => ActivityType::Playing,
-            Self::Watching => ActivityType::Watching,
-            Self::Competing => ActivityType::Competing,
-        }
-    }
-}
-
+// COMMANDZTAIN_DISCORD_CARD_V1
+// Settings shared by music and video Rich Presence. Discord's actual online/idle
+// status belongs to the Discord user and cannot be controlled by this app.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Config {
-    pub use_details: bool,
-    pub show_audio_quality: bool,
-    pub activity_type: ActivityTypeChoice,
-    pub activity_name: String,
-    pub button1_visible: bool,
-    pub button1_text: String,
-    pub button2_visible: bool,
-    pub button2_text: String,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            use_details: false,
-            show_audio_quality: true,
-            activity_type: ActivityTypeChoice::Listening,
-            activity_name: String::new(),
-            button1_visible: true,
-            button1_text: "Listen on YouTube Music".to_owned(),
-            button2_visible: true,
-            button2_text: "BitChord".to_owned(),
-        }
-    }
+pub struct CardOptions {
+    pub customize: bool,
+    pub lead_song: bool,
+    pub name: String,
+    pub first_button: bool,
+    pub second_button: bool,
+    pub second_url: String,
+    pub show_paused: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Presence {
     pub video_id: String,
+    pub watching: bool,
+    pub paused: bool,
     pub title: String,
     pub artist: String,
+    pub quality: Option<String>,
     pub album: Option<String>,
     pub art: Option<String>,
-    pub audio_quality: Option<String>,
     /// Unix ms when the song (virtually) started, so Discord draws elapsed time.
     pub start_ms: i64,
     pub end_ms: Option<i64>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct State {
-    pub presence: Option<Presence>,
-    pub config: Config,
+    pub card: CardOptions,
 }
 
 pub struct Discord {
-    tx: Sender<State>,
+    tx: Sender<Option<Presence>>,
 }
 
 impl Discord {
     pub fn spawn() -> Option<Self> {
-        let id = std::env::var("YTM_DISCORD_ID").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| CLIENT_ID.to_owned());
+        let id = std::env::var("COMMANDZTAIN_DISCORD_ID")
+            .ok()
+            .or_else(|| std::env::var("YTM_DISCORD_ID").ok())
+            .filter(|s| valid_application_id(s))
+            .or_else(|| {
+                option_env!("COMMANDZTAIN_DISCORD_ID")
+                    .filter(|s| valid_application_id(s))
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| CLIENT_ID.to_owned());
+        let logo_key = std::env::var("COMMANDZTAIN_DISCORD_LOGO_ASSET")
+            .ok()
+            .filter(|key| valid_logo_asset(key))
+            .or_else(|| {
+                option_env!("COMMANDZTAIN_DISCORD_LOGO_ASSET")
+                    .filter(|key| valid_logo_asset(key))
+                    .map(str::to_owned)
+            })
+            .or_else(|| default_logo_asset(&id).map(str::to_owned));
+        log::info!("discord: small logo configured: {}", logo_key.is_some());
         let (tx, rx) = crossbeam_channel::unbounded();
-        std::thread::Builder::new().name("discord".into()).spawn(move || run(&id, rx)).ok()?;
+        std::thread::Builder::new()
+            .name("discord".into())
+            .spawn(move || run(&id, logo_key.as_deref(), rx))
+            .ok()?;
         Some(Self { tx })
     }
 
-    /// `presence: None` clears the status (paused / stopped).
-    pub fn set(&self, presence: Option<Presence>, config: Config) {
-        let _ = self.tx.send(State { presence, config });
-    }
-
-    pub fn clear(&self) {
-        let _ = self.tx.send(State { presence: None, config: Config::default() });
+    /// `None` clears the status (stopped or hidden paused activity).
+    pub fn set(&self, p: Option<Presence>) {
+        let _ = self.tx.send(p);
     }
 }
 
-fn run(id: &str, rx: Receiver<State>) {
+fn run(id: &str, logo_key: Option<&str>, rx: Receiver<Option<Presence>>) {
     let mut client: Option<DiscordIpcClient> = None;
-    let mut want: Option<State> = None;
+    let mut want: Option<Presence> = None;
     let mut dirty = false;
     let mut next_try = Instant::now();
     loop {
         match rx.recv_timeout(RETRY) {
-            Ok(s) => {
-                // Let a burst (skip, skip, seek, typing) settle, then send only the last state.
+            Ok(p) => {
+                // Let a burst (skip, skip, seek) settle, then send only the last state.
                 std::thread::sleep(Duration::from_millis(400));
-                want = rx.try_iter().last().or(Some(s));
+                want = rx.try_iter().last().unwrap_or(p);
                 dirty = true;
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -187,8 +146,8 @@ fn run(id: &str, rx: Receiver<State>) {
         }
         let c = client.as_mut().expect("connected above");
         let res = match &want {
-            Some(State { presence: Some(p), config }) => c.set_activity(activity(p, config)),
-            _ => c.clear_activity(),
+            Some(p) => c.set_activity(activity(p, logo_key)),
+            None => c.clear_activity(),
         };
         // Read Discord's reply: it reports rejected payloads there, and leaving
         // replies unread would fill the pipe over a long session.
@@ -196,14 +155,14 @@ fn run(id: &str, rx: Receiver<State>) {
         match res {
             Ok((_, reply)) => {
                 if reply["evt"] == "ERROR" {
-                    log::warn!("discord rejected activity: {}", reply["data"]);
+                    log::warn!("discord rejected activity");
                 } else {
                     log::debug!("discord: activity set");
                 }
                 dirty = false;
             }
-            Err(e) => {
-                log::warn!("discord: {e}; reconnecting");
+            Err(_) => {
+                log::warn!("discord: IPC error; reconnecting");
                 let _ = c.close();
                 client = None;
                 next_try = Instant::now() + RETRY;
@@ -215,85 +174,120 @@ fn run(id: &str, rx: Receiver<State>) {
     }
 }
 
-pub fn resolve_variables(template: &str, title: &str, artist: &str, album: Option<&str>) -> String {
-    let mut s = template.to_owned();
-    s = s.replace("{song_name}", title);
-    s = s.replace("{artist_name}", artist);
-    s = s.replace("{album_name}", album.unwrap_or(""));
-    s
-}
-
-pub fn button_label(s: &str, fallback: &str) -> String {
-    let trimmed = s.trim();
-    let text = if trimmed.is_empty() { fallback } else { trimmed };
-    let mut out: String = text.chars().take(32).collect();
-    if out.is_empty() {
-        out = fallback.chars().take(32).collect();
-    }
-    out
-}
-
-fn activity<'a>(p: &'a Presence, cfg: &'a Config) -> Activity<'a> {
-    let mut ts = Timestamps::new().start(p.start_ms);
-    if let Some(end) = p.end_ms {
-        ts = ts.end(end);
-    }
+fn activity<'a>(p: &'a Presence, logo_key: Option<&'a str>) -> Activity<'a> {
     let mut assets = Assets::new();
-    if let Some(art) = p.art.as_deref().filter(|u| u.len() <= 256) {
+    if let Some(art) = p.art.as_deref().filter(|u| u.len() <= 256 && safe_https(u)) {
         assets = assets.large_image(art);
-        let quality = if cfg.show_audio_quality { p.audio_quality.as_deref() } else { None };
-        let tooltip = match (&p.album, quality) {
-            (Some(album), Some(q)) if !q.is_empty() => format!("{album} · {q}"),
-            (Some(album), _) => album.clone(),
-            (None, Some(q)) if !q.is_empty() => q.to_string(),
-            (None, _) => String::new(),
-        };
-        if !tooltip.is_empty() {
-            assets = assets.large_text(field(&tooltip));
+        if p.watching {
+            assets = assets.large_text("YouTube video");
         }
     }
-    let url = format!("https://music.youtube.com/watch?v={}", p.video_id);
-    let app_name = if cfg.activity_name.trim().is_empty() {
-        APP_NAME
+    if !p.watching {
+        // Keep the artist and quality separate. Some Discord clients render
+        // artwork text as a third line; others expose it only on hover.
+        if let Some(text) = p
+            .quality
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| p.album.as_deref().filter(|s| !s.trim().is_empty()))
+        {
+            assets = assets.large_text(field(text));
+        }
+    }
+    // Asset keys belong to the selected Discord application ID.
+    if let Some(key) = logo_key.filter(|key| valid_logo_asset(key)) {
+        assets = assets.small_image(key).small_text(APP_NAME);
+    }
+    let url = if p.watching {
+        format!("https://www.youtube.com/watch?v={}", p.video_id)
     } else {
-        cfg.activity_name.trim()
+        format!("https://music.youtube.com/watch?v={}", p.video_id)
     };
-
-    let mut act = Activity::new()
-        // What the profile card calls the app: the Discord app's own name is fixed by
-        // the client ID, so the activity overrides it.
-        .name(field(app_name))
-        .activity_type(cfg.activity_type.to_discord())
-        .status_display_type(if cfg.use_details {
-            StatusDisplayType::Details
-        } else {
-            StatusDisplayType::State
-        })
-        .details(field(&p.title))
-        .details_url(url.clone())
-        .state(field(&p.artist))
-        .timestamps(ts)
-        .assets(assets);
-
+    let label = if p.watching {
+        "Watch on YouTube"
+    } else {
+        "Listen on YouTube Music"
+    };
     let mut buttons = Vec::new();
-    if cfg.button1_visible {
-        let text = resolve_variables(&cfg.button1_text, &p.title, &p.artist, p.album.as_deref());
-        let label = button_label(&text, "Listen on YouTube Music");
-        buttons.push(Button::new(label, url));
+    if !p.card.customize || p.card.first_button {
+        buttons.push(Button::new(label, url.clone()));
     }
-    if cfg.button2_visible {
-        let text = resolve_variables(&cfg.button2_text, &p.title, &p.artist, p.album.as_deref());
-        let label = button_label(&text, "BitChord");
-        buttons.push(Button::new(label, "https://github.com/jackychan4891/BitChord-PC-Continued"));
+    if p.card.customize && p.card.second_button {
+        let link = p.card.second_url.trim();
+        if safe_https(link) {
+            let label = if link == RELEASES_URL {
+                "Get CommandZtain"
+            } else {
+                "Visit CommandZtain"
+            };
+            buttons.push(Button::new(label, link.to_owned()));
+        }
     }
-    if !buttons.is_empty() {
-        act = act.buttons(buttons);
+    let base_name = if p.card.customize && !p.card.name.trim().is_empty() {
+        field(p.card.name.trim())
+    } else {
+        APP_NAME.to_owned()
+    };
+    // Discord's Watching activity does not add "on" itself, so preserve the
+    // previously working "Watching on BitChord CommandZtain" wording.
+    let name = if p.watching {
+        format!("on {}", base_name.trim_start_matches("on "))
+    } else {
+        base_name
+    };
+    let (details, state) = if p.card.lead_song {
+        (&p.title, &p.artist)
+    } else {
+        (&p.artist, &p.title)
+    };
+    let state = visible_state(state, p.watching, p.paused);
+    let mut activity = Activity::new()
+        .name(name)
+        .activity_type(if p.watching {
+            ActivityType::Watching
+        } else {
+            ActivityType::Listening
+        })
+        .status_display_type(StatusDisplayType::Details)
+        .details(field(details))
+        .details_url(url)
+        .state(field(&state))
+        .assets(assets)
+        .buttons(buttons);
+    if !p.watching && !p.paused {
+        let mut ts = Timestamps::new().start(p.start_ms);
+        if let Some(end) = p.end_ms {
+            ts = ts.end(end);
+        }
+        activity = activity.timestamps(ts);
     }
-    act
+    activity
+}
+
+// Keep the activity state readable, independently of technical metadata.
+fn visible_state(text: &str, watching: bool, paused: bool) -> String {
+    let prefix = if paused { "Paused · " } else { "" };
+    let suffix = if watching { " · YouTube video" } else { "" };
+    let available = 128usize.saturating_sub(prefix.chars().count() + suffix.chars().count());
+    let main: String = text.chars().take(available).collect();
+    format!("{prefix}{main}{suffix}")
+}
+
+// The built-in asset belongs only to our official application.
+fn default_logo_asset(id: &str) -> Option<&'static str> {
+    (id == CLIENT_ID).then_some(LOGO_ASSET)
+}
+
+fn valid_logo_asset(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 64
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 /// Discord rejects text fields shorter than 2 or longer than 128 characters.
-pub fn field(s: &str) -> String {
+fn field(s: &str) -> String {
     let mut out: String = s.chars().take(128).collect();
     while out.chars().count() < 2 {
         out.push('\u{2800}');
@@ -302,79 +296,46 @@ pub fn field(s: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
+mod commandztain_tests {
+    use super::{field, safe_https, valid_application_id, valid_logo_asset, visible_state};
     #[test]
-    fn variable_resolution() {
-        let tmpl = "Playing {song_name} by {artist_name} from {album_name}";
-        let res = resolve_variables(tmpl, "Get Lucky", "Daft Punk", Some("Random Access Memories"));
-        assert_eq!(res, "Playing Get Lucky by Daft Punk from Random Access Memories");
-
-        let tmpl_no_album = "Listen to {song_name}";
-        let res2 = resolve_variables(tmpl_no_album, "Song A", "Artist B", None);
-        assert_eq!(res2, "Listen to Song A");
+    fn rc1_discord_visible_metadata() {
+        assert_eq!(visible_state("Artist", false, false), "Artist");
+        assert_eq!(
+            visible_state("Brennan Heart and TNT, TNT", false, false),
+            "Brennan Heart and TNT, TNT"
+        );
+        assert_eq!(visible_state("Artist", false, true), "Paused · Artist");
+        assert_eq!(
+            visible_state("Channel", true, false),
+            "Channel · YouTube video"
+        );
+        let long = visible_state(&"音".repeat(200), false, true);
+        assert_eq!(long.chars().count(), 128);
+        assert!(long.starts_with("Paused · "));
+        assert!(valid_logo_asset("commandztain_logo"));
+        assert!(!valid_logo_asset("https://example.com/logo.png"));
+        assert!(!valid_logo_asset(""));
     }
-
     #[test]
-    fn button_label_formatting() {
-        assert_eq!(button_label("   ", "Fallback"), "Fallback");
-        assert_eq!(button_label("Normal Label", "Fallback"), "Normal Label");
-        let long_str = "A".repeat(50);
-        assert_eq!(button_label(&long_str, "Fallback").len(), 32);
+    fn rc1_discord_official_defaults() {
+        assert_eq!(super::CLIENT_ID, "1576577699911311452");
+        assert!(valid_application_id(super::CLIENT_ID));
+        assert_eq!(super::default_logo_asset(super::CLIENT_ID), Some("icon"));
+        assert_eq!(super::default_logo_asset("1521756469433991299"), None);
+        assert!(valid_logo_asset(super::LOGO_ASSET));
     }
-
     #[test]
-    fn discord_field_padding_and_truncation() {
-        assert_eq!(field(""), "\u{2800}\u{2800}");
-        assert_eq!(field("A"), "A\u{2800}");
-        assert_eq!(field("Valid"), "Valid");
-        let long_field = "B".repeat(200);
-        assert_eq!(field(&long_field).len(), 128);
+    fn rc1_discord_links_and_id() {
+        assert!(valid_application_id(super::CLIENT_ID));
+        assert!(!valid_application_id("not-an-id"));
+        assert!(safe_https(super::RELEASES_URL));
+        assert!(!safe_https("https://user:secret@example.com"));
+        assert!(!safe_https("http://example.com"));
     }
-
     #[test]
-    fn activity_type_choice_keys() {
-        assert_eq!(ActivityTypeChoice::from_key("listening"), ActivityTypeChoice::Listening);
-        assert_eq!(ActivityTypeChoice::from_key("playing"), ActivityTypeChoice::Playing);
-        assert_eq!(ActivityTypeChoice::from_key("watching"), ActivityTypeChoice::Watching);
-        assert_eq!(ActivityTypeChoice::from_key("competing"), ActivityTypeChoice::Competing);
-        assert_eq!(ActivityTypeChoice::from_key("unknown"), ActivityTypeChoice::Listening);
-    }
-
-    #[test]
-    fn build_activity_with_buttons_and_quality() {
-        let p = Presence {
-            video_id: "dQw4w9WgXcQ".into(),
-            title: "Song A".into(),
-            artist: "Rick Astley".into(),
-            album: Some("Whenever You Need Somebody".into()),
-            art: Some("https://example.com/art.jpg".into()),
-            audio_quality: Some("FLAC · 24-bit · 96 kHz".into()),
-            start_ms: 1000,
-            end_ms: Some(215000),
-        };
-        let cfg = Config {
-            use_details: true,
-            show_audio_quality: true,
-            activity_type: ActivityTypeChoice::Listening,
-            activity_name: "My BitChord".into(),
-            button1_visible: true,
-            button1_text: "Listen to {song_name}".into(),
-            button2_visible: false,
-            button2_text: "".into(),
-        };
-        let act = activity(&p, &cfg);
-        // serialize to check json representation
-        let json = serde_json::to_value(&act).unwrap();
-        assert_eq!(json["name"], "My BitChord");
-        assert_eq!(json["details"], "Song A");
-        assert_eq!(json["state"], "Rick Astley");
-        assert_eq!(json["type"], 2); // Listening
-        assert_eq!(json["status_display_type"], 2); // Details
-        assert_eq!(json["assets"]["large_text"], "Whenever You Need Somebody · FLAC · 24-bit · 96 kHz");
-        let buttons = json["buttons"].as_array().unwrap();
-        assert_eq!(buttons.len(), 1);
-        assert_eq!(buttons[0]["label"], "Listen to Song A");
+    fn discord_text_limits_count_unicode_characters() {
+        assert_eq!(field("").chars().count(), 2);
+        assert_eq!(field(&"音".repeat(150)).chars().count(), 128);
     }
 }

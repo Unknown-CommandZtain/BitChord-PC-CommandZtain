@@ -45,7 +45,13 @@ struct State {
     queue: Vec<Scrobble>,
 }
 
-static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| Mutex::new(State { session: None, data_dir: PathBuf::new(), queue: Vec::new() }));
+static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| {
+    Mutex::new(State {
+        session: None,
+        data_dir: PathBuf::new(),
+        queue: Vec::new(),
+    })
+});
 /// One send at a time, so a queued scrobble never goes out twice.
 static SENDING: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(Default::default);
 
@@ -54,15 +60,30 @@ pub fn init(data_dir: &Path) {
     let session = crate::vault::get(VAULT, data_dir).and_then(|b| {
         let s = String::from_utf8(b).ok()?;
         let (name, key) = s.split_once('\n')?;
-        Some(Session { name: name.to_owned(), key: key.to_owned() })
+        Some(Session {
+            name: name.to_owned(),
+            key: key.to_owned(),
+        })
     });
-    let queue = std::fs::read(data_dir.join("lastfm_queue.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    *STATE.lock().unwrap() = State { session, data_dir: data_dir.to_owned(), queue };
+    let queue = std::fs::read(data_dir.join("lastfm_queue.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    *STATE.lock().unwrap() = State {
+        session,
+        data_dir: data_dir.to_owned(),
+        queue,
+    };
 }
 
 /// The signed-in Last.fm user.
 pub fn user() -> Option<String> {
-    STATE.lock().unwrap().session.as_ref().map(|s| s.name.clone())
+    STATE
+        .lock()
+        .unwrap()
+        .session
+        .as_ref()
+        .map(|s| s.name.clone())
 }
 
 pub fn sign_out() {
@@ -77,18 +98,29 @@ pub fn sign_out() {
 /// Returns the account name.
 pub async fn sign_in(http: &reqwest::Client) -> anyhow::Result<String> {
     let token = call(http, "auth.getToken", &[], None, false).await?;
-    let token = token["token"].as_str().ok_or_else(|| anyhow::anyhow!("no token from Last.fm"))?.to_owned();
-    open_browser(&format!("https://www.last.fm/api/auth/?api_key={API_KEY}&token={token}"));
+    let token = token["token"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("no token from Last.fm"))?
+        .to_owned();
+    open_browser(&format!(
+        "https://www.last.fm/api/auth/?api_key={API_KEY}&token={token}"
+    ));
     let t0 = std::time::Instant::now();
     loop {
         tokio::time::sleep(Duration::from_secs(3)).await;
         match call(http, "auth.getSession", &[("token", &token)], None, false).await {
             Ok(v) => {
                 let name = v["session"]["name"].as_str().unwrap_or_default().to_owned();
-                let key = v["session"]["key"].as_str().ok_or_else(|| anyhow::anyhow!("no session key from Last.fm"))?.to_owned();
+                let key = v["session"]["key"]
+                    .as_str()
+                    .ok_or_else(|| anyhow::anyhow!("no session key from Last.fm"))?
+                    .to_owned();
                 let data_dir = STATE.lock().unwrap().data_dir.clone();
                 crate::vault::set(VAULT, &data_dir, format!("{name}\n{key}").as_bytes())?;
-                STATE.lock().unwrap().session = Some(Session { name: name.clone(), key });
+                STATE.lock().unwrap().session = Some(Session {
+                    name: name.clone(),
+                    key,
+                });
                 log::info!("last.fm: signed in as {name}");
                 return Ok(name);
             }
@@ -122,7 +154,14 @@ pub async fn scrobble(http: &reqwest::Client, s: Scrobble) {
     let Some(sk) = session_key() else { return };
     STATE.lock().unwrap().queue.push(s);
     loop {
-        let batch: Vec<Scrobble> = STATE.lock().unwrap().queue.iter().take(BATCH).cloned().collect();
+        let batch: Vec<Scrobble> = STATE
+            .lock()
+            .unwrap()
+            .queue
+            .iter()
+            .take(BATCH)
+            .cloned()
+            .collect();
         if batch.is_empty() {
             break;
         }
@@ -130,7 +169,11 @@ pub async fn scrobble(http: &reqwest::Client, s: Scrobble) {
             .iter()
             .enumerate()
             .flat_map(|(i, s)| {
-                let mut f = vec![(format!("artist[{i}]"), s.artist.clone()), (format!("track[{i}]"), s.track.clone()), (format!("timestamp[{i}]"), s.timestamp.to_string())];
+                let mut f = vec![
+                    (format!("artist[{i}]"), s.artist.clone()),
+                    (format!("track[{i}]"), s.track.clone()),
+                    (format!("timestamp[{i}]"), s.timestamp.to_string()),
+                ];
                 if let Some(album) = &s.album {
                     f.push((format!("album[{i}]"), album.clone()));
                 }
@@ -140,7 +183,10 @@ pub async fn scrobble(http: &reqwest::Client, s: Scrobble) {
                 f
             })
             .collect();
-        let params: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let params: Vec<(&str, &str)> = fields
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
         match call(http, "track.scrobble", &params, Some(&sk), true).await {
             Ok(v) => {
                 let accepted = v["scrobbles"]["@attr"]["accepted"].as_u64().unwrap_or(0);
@@ -157,7 +203,10 @@ pub async fn scrobble(http: &reqwest::Client, s: Scrobble) {
             }
             // Offline or Last.fm trouble (11, 16, 29): keep them for next time.
             Err(e) => {
-                log::warn!("last.fm: scrobble failed, keeping {} for later: {e:#}", batch.len());
+                log::warn!(
+                    "last.fm: scrobble failed, keeping {} for later: {e:#}",
+                    batch.len()
+                );
                 save_queue(&STATE.lock().unwrap());
                 break;
             }
@@ -166,7 +215,12 @@ pub async fn scrobble(http: &reqwest::Client, s: Scrobble) {
 }
 
 fn session_key() -> Option<String> {
-    STATE.lock().unwrap().session.as_ref().map(|s| s.key.clone())
+    STATE
+        .lock()
+        .unwrap()
+        .session
+        .as_ref()
+        .map(|s| s.key.clone())
 }
 
 fn save_queue(st: &State) {
@@ -207,7 +261,13 @@ fn signature(params: &[(&str, &str)]) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-async fn call(http: &reqwest::Client, method: &str, params: &[(&str, &str)], sk: Option<&str>, post: bool) -> anyhow::Result<Value> {
+async fn call(
+    http: &reqwest::Client,
+    method: &str,
+    params: &[(&str, &str)],
+    sk: Option<&str>,
+    post: bool,
+) -> anyhow::Result<Value> {
     let mut all = vec![("method", method), ("api_key", API_KEY)];
     all.extend_from_slice(params);
     if let Some(sk) = sk {
@@ -216,8 +276,17 @@ async fn call(http: &reqwest::Client, method: &str, params: &[(&str, &str)], sk:
     let sig = signature(&all);
     all.push(("api_sig", &sig));
     all.push(("format", "json"));
-    let req = if post { http.post(ROOT).form(&all) } else { http.get(ROOT).query(&all) };
-    let v: Value = req.timeout(Duration::from_secs(20)).send().await?.json().await?;
+    let req = if post {
+        http.post(ROOT).form(&all)
+    } else {
+        http.get(ROOT).query(&all)
+    };
+    let v: Value = req
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await?
+        .json()
+        .await?;
     if let Some(code) = v["error"].as_u64() {
         return Err(ApiError(code, v["message"].as_str().unwrap_or_default().to_owned()).into());
     }
@@ -230,7 +299,14 @@ fn open_browser(url: &str) {
         use windows::Win32::UI::Shell::ShellExecuteW;
         use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
         use windows::core::{HSTRING, w};
-        ShellExecuteW(None, w!("open"), &HSTRING::from(url), None, None, SW_SHOWNORMAL);
+        ShellExecuteW(
+            None,
+            w!("open"),
+            &HSTRING::from(url),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        );
     }
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("open").arg(url).spawn();

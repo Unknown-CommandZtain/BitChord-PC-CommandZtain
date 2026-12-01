@@ -26,7 +26,12 @@ pub struct Motion {
 
 impl Motion {
     fn new(url: &str) -> Self {
-        Self { url: url.to_owned(), latest: Mutex::new(None), version: AtomicU64::new(0), stop: Arc::new(AtomicBool::new(false)) }
+        Self {
+            url: url.to_owned(),
+            latest: Mutex::new(None),
+            version: AtomicU64::new(0),
+            stop: Arc::new(AtomicBool::new(false)),
+        }
     }
 
     /// The newest frame, with the counter that says it changed.
@@ -71,7 +76,9 @@ pub fn play(ctx: &egui::Context, master: &str, max_width: u32) -> Arc<Motion> {
         let motion = Arc::new(Motion::new(master));
         streams.insert(key, Arc::downgrade(&motion));
         let (this, ctx, url) = (motion.clone(), ctx.clone(), master.to_owned());
-        let _ = std::thread::Builder::new().name("motion".into()).spawn(move || run(this, ctx, url, max_width));
+        let _ = std::thread::Builder::new()
+            .name("motion".into())
+            .spawn(move || run(this, ctx, url, max_width));
         return motion;
     }
     Arc::new(Motion::new(master))
@@ -87,7 +94,10 @@ fn run(motion: Arc<Motion>, ctx: egui::Context, master: String, max_width: u32) 
 
 /// Pick a variant and save the clip to the cache; a saved copy is reused.
 fn fetch(master: &str, max_width: u32) -> Option<PathBuf> {
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()?;
     rt.block_on(async {
         use sha1::{Digest, Sha1};
         let http = crate::proxy::http();
@@ -114,14 +124,19 @@ fn fetch(master: &str, max_width: u32) -> Option<PathBuf> {
         let tmp = path.with_extension("part");
         std::fs::write(&tmp, &bytes).ok()?;
         std::fs::rename(&tmp, &path).ok()?;
-        log::info!("apple: motion clip {:.0} KB cached", bytes.len() as f64 / 1024.0);
+        log::info!(
+            "apple: motion clip {:.0} KB cached",
+            bytes.len() as f64 / 1024.0
+        );
         Some(path)
     })
 }
 
 #[cfg(windows)]
 fn decode(motion: &Arc<Motion>, path: &std::path::Path, ctx: &egui::Context) {
-    use windows::Win32::Media::MediaFoundation::{MFShutdown, MFStartup, MFSTARTUP_FULL, MF_VERSION};
+    use windows::Win32::Media::MediaFoundation::{
+        MF_VERSION, MFSTARTUP_FULL, MFShutdown, MFStartup,
+    };
     use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
     unsafe {
         if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() {
@@ -150,79 +165,89 @@ unsafe fn play_once(motion: &Motion, ctx: &egui::Context, url: windows::core::PC
     use windows::Win32::Media::MediaFoundation::*;
     let played = unsafe {
         (|| -> windows::core::Result<bool> {
-        let mut attrs = None;
-        MFCreateAttributes(&mut attrs, 1)?;
-        let attrs = attrs.unwrap();
-        // Lets the reader hand back RGB32 rather than the decoder's NV12.
-        attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)?;
-        let reader = MFCreateSourceReaderFromURL(url, &attrs)?;
-        let stream = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
-        reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)?;
-        reader.SetStreamSelection(stream, true)?;
-        let ty = MFCreateMediaType()?;
-        ty.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
-        ty.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
-        reader.SetCurrentMediaType(stream, None, &ty)?;
-        let current = reader.GetCurrentMediaType(stream)?;
-        let size = current.GetUINT64(&MF_MT_FRAME_SIZE)?;
-        let (w, h) = ((size >> 32) as usize, (size & 0xffff_ffff) as usize);
-        if w == 0 || h == 0 {
-            return Ok(false);
-        }
-        let stride = current.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|s| s as i32).unwrap_or(-(w as i32 * 4));
-        let row = w * 4;
-        let start = Instant::now();
-        let mut base: Option<i64> = None;
-        loop {
-            if motion.stop.load(Ordering::Relaxed) {
+            let mut attrs = None;
+            MFCreateAttributes(&mut attrs, 1)?;
+            let attrs = attrs.unwrap();
+            // Lets the reader hand back RGB32 rather than the decoder's NV12.
+            attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)?;
+            let reader = MFCreateSourceReaderFromURL(url, &attrs)?;
+            let stream = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+            reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)?;
+            reader.SetStreamSelection(stream, true)?;
+            let ty = MFCreateMediaType()?;
+            ty.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+            ty.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
+            reader.SetCurrentMediaType(stream, None, &ty)?;
+            let current = reader.GetCurrentMediaType(stream)?;
+            let size = current.GetUINT64(&MF_MT_FRAME_SIZE)?;
+            let (w, h) = ((size >> 32) as usize, (size & 0xffff_ffff) as usize);
+            if w == 0 || h == 0 {
                 return Ok(false);
             }
-            let (mut flags, mut ts) = (0u32, 0i64);
-            let mut sample: Option<IMFSample> = None;
-            reader.ReadSample(stream, 0, None, Some(&mut flags), Some(&mut ts), Some(&mut sample))?;
-            if flags & MF_SOURCE_READERF_ERROR.0 as u32 != 0 {
-                return Ok(false);
-            }
-            if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
-                return Ok(true);
-            }
-            let Some(sample) = sample else { continue };
-            let base = *base.get_or_insert(ts);
-            // Timestamps are in 100 ns units.
-            let due = Duration::from_micros(((ts - base).max(0) / 10) as u64);
-            let elapsed = start.elapsed();
-            if due > elapsed {
-                std::thread::sleep(due - elapsed);
-            }
-            let buffer = sample.ConvertToContiguousBuffer()?;
-            let (mut src, mut len) = (std::ptr::null_mut(), 0u32);
-            buffer.Lock(&mut src, None, Some(&mut len))?;
-            let mut rgba = vec![0u8; row * h];
-            if !src.is_null() && len as usize >= row * h {
-                let data = std::slice::from_raw_parts(src, len as usize);
-                let (stride, bottom_up) = layout(w, h, data.len(), stride);
-                for y in 0..h {
-                    let o = if bottom_up { h - 1 - y } else { y } * stride;
-                    if o + row > data.len() {
-                        break;
-                    }
-                    for x in 0..w {
-                        let i = o + x * 4;
-                        let j = (y * w + x) * 4;
-                        rgba[j] = data[i + 2];
-                        rgba[j + 1] = data[i + 1];
-                        rgba[j + 2] = data[i];
-                        rgba[j + 3] = 255;
+            let stride = current
+                .GetUINT32(&MF_MT_DEFAULT_STRIDE)
+                .map(|s| s as i32)
+                .unwrap_or(-(w as i32 * 4));
+            let row = w * 4;
+            let start = Instant::now();
+            let mut base: Option<i64> = None;
+            loop {
+                if motion.stop.load(Ordering::Relaxed) {
+                    return Ok(false);
+                }
+                let (mut flags, mut ts) = (0u32, 0i64);
+                let mut sample: Option<IMFSample> = None;
+                reader.ReadSample(
+                    stream,
+                    0,
+                    None,
+                    Some(&mut flags),
+                    Some(&mut ts),
+                    Some(&mut sample),
+                )?;
+                if flags & MF_SOURCE_READERF_ERROR.0 as u32 != 0 {
+                    return Ok(false);
+                }
+                if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                    return Ok(true);
+                }
+                let Some(sample) = sample else { continue };
+                let base = *base.get_or_insert(ts);
+                // Timestamps are in 100 ns units.
+                let due = Duration::from_micros(((ts - base).max(0) / 10) as u64);
+                let elapsed = start.elapsed();
+                if due > elapsed {
+                    std::thread::sleep(due - elapsed);
+                }
+                let buffer = sample.ConvertToContiguousBuffer()?;
+                let (mut src, mut len) = (std::ptr::null_mut(), 0u32);
+                buffer.Lock(&mut src, None, Some(&mut len))?;
+                let mut rgba = vec![0u8; row * h];
+                if !src.is_null() && len as usize >= row * h {
+                    let data = std::slice::from_raw_parts(src, len as usize);
+                    let (stride, bottom_up) = layout(w, h, data.len(), stride);
+                    for y in 0..h {
+                        let o = if bottom_up { h - 1 - y } else { y } * stride;
+                        if o + row > data.len() {
+                            break;
+                        }
+                        for x in 0..w {
+                            let i = o + x * 4;
+                            let j = (y * w + x) * 4;
+                            rgba[j] = data[i + 2];
+                            rgba[j + 1] = data[i + 1];
+                            rgba[j + 2] = data[i];
+                            rgba[j + 3] = 255;
+                        }
                     }
                 }
+                buffer.Unlock()?;
+                if motion.version.load(Ordering::Acquire) == 0 {
+                    log::info!("apple: motion playing at {w}x{h}");
+                }
+                motion.publish(ctx, w, h, rgba);
             }
-            buffer.Unlock()?;
-            if motion.version.load(Ordering::Acquire) == 0 {
-                log::info!("apple: motion playing at {w}x{h}");
-            }
-            motion.publish(ctx, w, h, rgba);
-        }
-    })()
+        })()
     };
     match played {
         Ok(ok) => ok,

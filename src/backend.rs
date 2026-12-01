@@ -25,16 +25,28 @@ pub enum Req {
     MoreQuickPicks(String),
     Explore(Vec<String>),
     Search(String),
+    /// Search YouTube Music's Videos filter without touching music search state.
+    VideoSearch(String),
     /// Suggestions for a query; `round` comes back with them, so stale ones can be dropped.
-    Suggest { query: String, round: u64 },
+    Suggest {
+        query: String,
+        round: u64,
+    },
     /// Remove a past search (its token) from the account's history.
     ForgetSearch(String),
     /// `load` comes back with the album, so an older answer can't replace a newer one.
-    Album { id: String, load: u64 },
+    Album {
+        id: String,
+        load: u64,
+    },
     Artist(String),
     /// `stream`: send the first page as soon as it's in and the rest as they come,
     /// rather than all of it at the end.
-    Playlist { id: String, load: u64, stream: bool },
+    Playlist {
+        id: String,
+        load: u64,
+        stream: bool,
+    },
     Library,
     History,
     /// Songs the account uploaded to YouTube Music.
@@ -45,56 +57,129 @@ pub enum Req {
     Channels,
     /// Act as another of them from now on: a brand channel's page id, or `None` for the
     /// account's own channel. `epoch`: the list's, picked from.
-    SwitchChannel { page_id: Option<String>, epoch: u64 },
+    SwitchChannel {
+        page_id: Option<String>,
+        epoch: u64,
+    },
     /// The queue another device left off with (YouTube Music's own cross-device queue).
     ServerQueue,
     /// Upload audio files to the account's library.
     Upload(Vec<PathBuf>),
     /// Save a song's audio to the downloads folder. `for_video`: the music video it's the
     /// song version of, which then plays it from the file (offline too).
-    Download { track: Track, for_video: Option<String> },
+    Download {
+        track: Track,
+        for_video: Option<String>,
+    },
     Lyrics(Track),
     /// SponsorBlock's parts of a video to skip.
-    Segments { video_id: String },
+    Segments {
+        video_id: String,
+    },
     /// Romanization and translation for the lyric lines of one source.
-    LyricsExtras { video_id: String, source: String, lines: Vec<String>, lang: Option<String>, target: String },
+    LyricsExtras {
+        video_id: String,
+        source: String,
+        lines: Vec<String>,
+        lang: Option<String>,
+        target: String,
+    },
     /// Process cover art for the background; `key` is echoed back.
-    Art { key: String, url: String },
+    Art {
+        key: String,
+        url: String,
+    },
     /// Apple's artist page (display name and hero clips) for the artist `id`.
-    AppleArtist { id: String, name: String },
+    AppleArtist {
+        id: String,
+        name: String,
+    },
     /// Apple's motion sleeve for a release; `key` is what the UI asked for.
-    AppleCover { key: String, album: String, artist: String, title: Option<String> },
+    AppleCover {
+        key: String,
+        album: String,
+        artist: String,
+        title: Option<String>,
+    },
     /// A handwritten signature for `name` from the service at `endpoint`; `key` is
     /// what the UI asked for.
-    ArtistSignature { key: String, endpoint: String, name: String },
+    ArtistSignature {
+        key: String,
+        endpoint: String,
+        name: String,
+    },
     /// Radio seeded from a track (`seed`, its id); appended to the queue. `song_of`: the
     /// track, when it's a music video to play as its song: the song's radio is asked for.
-    Radio { seed: String, song_of: Option<Track> },
+    Radio {
+        seed: String,
+        song_of: Option<Track>,
+    },
     /// Fetch an album/playlist and play it from the start.
-    PlayCollection { target: Target },
+    PlayCollection {
+        target: Target,
+    },
     /// `at`: start position (non-zero when resuming last session's song). `report`: tell
     /// YouTube about the play (not when picking up a song already counted). `song_of`:
     /// the track, when it's a music video to play as its song version if one is found.
     /// `song`: the song version already playing for the music video `video_id` (picked up
     /// mid-song): played without a lookup, and the video if it won't. `track`: the song as
     /// the UI lists it, for a hi-res source's search.
-    Play { video_id: String, generation: u64, at: std::time::Duration, report: bool, song_of: Option<Track>, song: Option<Track>, track: Option<Track> },
+    Play {
+        video_id: String,
+        generation: u64,
+        at: std::time::Duration,
+        report: bool,
+        fresh_quality: bool,
+        song_of: Option<Track>,
+        song: Option<Track>,
+        track: Option<Track>,
+    },
     /// Resolve and download a track ahead of time so skipping to it is instant.
-    Prefetch { video_id: String, song_of: Option<Track>, track: Option<Track> },
-    Like { video_id: String, like: bool },
+    Prefetch {
+        video_id: String,
+        song_of: Option<Track>,
+        track: Option<Track>,
+    },
+    Like {
+        video_id: String,
+        like: bool,
+    },
     /// Several likes (or unlikes) one after another, for a selection.
-    LikeMany { video_ids: Vec<String>, like: bool },
+    LikeMany {
+        video_ids: Vec<String>,
+        like: bool,
+    },
     Dislike(String),
-    CreatePlaylist { title: String, video_ids: Vec<String> },
-    EditPlaylist { id: String, title: String, description: String, privacy: Option<String> },
-    AddToPlaylist { playlist_id: String, video_ids: Vec<String> },
+    CreatePlaylist {
+        title: String,
+        video_ids: Vec<String>,
+    },
+    EditPlaylist {
+        id: String,
+        title: String,
+        description: String,
+        privacy: Option<String>,
+    },
+    AddToPlaylist {
+        playlist_id: String,
+        video_ids: Vec<String>,
+    },
     /// `(videoId, setVideoId)` entries to take out of the playlist.
-    RemoveFromPlaylist { playlist_id: String, items: Vec<(String, String)> },
+    RemoveFromPlaylist {
+        playlist_id: String,
+        items: Vec<(String, String)>,
+    },
     DeletePlaylist(String),
     /// A playlist's collaboration settings and invite link.
     Collaboration(String),
-    SetCollaboration { info: ytm::Collaboration, change: ytm::CollabChange },
-    SaveCollection { id: String, save: bool },
+    SetCollaboration {
+        info: ytm::Collaboration,
+        change: ytm::CollabChange,
+    },
+    SaveCollection {
+        id: String,
+        save: bool,
+    },
     SetCookie(String),
     Logout,
 }
@@ -106,6 +191,7 @@ impl Req {
             Req::MoreQuickPicks(_) => "Loading more picks",
             Req::Explore(_) => "Loading new",
             Req::Search(_) => "Search",
+            Req::VideoSearch(_) => "Video search",
             Req::Suggest { .. } => "Suggest",
             Req::ForgetSearch(_) => "Removing the search",
             Req::Album { .. } => "Loading album",
@@ -148,7 +234,22 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::Art { .. } | Req::AppleArtist { .. } | Req::AppleCover { .. } | Req::ArtistSignature { .. } | Req::Prefetch { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::LyricsExtras { .. })
+        matches!(
+            self,
+            Req::Suggest { .. }
+                | Req::Account
+                | Req::Channels
+                | Req::ServerQueue
+                | Req::Art { .. }
+                | Req::AppleArtist { .. }
+                | Req::AppleCover { .. }
+                | Req::ArtistSignature { .. }
+                | Req::Prefetch { .. }
+                | Req::HomeMore(_)
+                | Req::Lyrics(_)
+                | Req::Segments { .. }
+                | Req::LyricsExtras { .. }
+        )
     }
 }
 
@@ -167,6 +268,7 @@ pub struct SearchResults {
 }
 
 /// An album or playlist page.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Collection {
     pub id: String,
     pub is_album: bool,
@@ -246,58 +348,149 @@ pub struct Channels {
 pub enum Resp {
     Home(ytm::HomePage),
     HomeMore(ytm::HomePage),
-    QuickPicksMore { seed: String, tracks: Vec<Track> },
+    QuickPicksMore {
+        seed: String,
+        tracks: Vec<Track>,
+    },
     Explore(Explore),
     Search(SearchResults),
-    Suggest { query: String, round: u64, terms: Vec<ytm::Suggestion> },
+    VideoSearch {
+        query: String,
+        videos: Vec<Track>,
+        error: Option<String>,
+    },
+    Suggest {
+        query: String,
+        round: u64,
+        terms: Vec<ytm::Suggestion>,
+    },
     /// An album or playlist; `more`: the rest of its songs follow in `CollectionMore`.
-    Collection { load: u64, c: Collection, more: bool },
+    Collection {
+        load: u64,
+        c: Collection,
+        more: bool,
+    },
     /// The next page of a playlist sent as `Collection` with the same `load`.
-    CollectionMore { id: String, load: u64, tracks: Vec<Track>, set_ids: Vec<Option<String>>, more: bool },
+    CollectionMore {
+        id: String,
+        load: u64,
+        tracks: Vec<Track>,
+        set_ids: Vec<Option<String>>,
+        more: bool,
+    },
     Artist(ArtistPage),
     Library(Library),
     History(Vec<Track>),
     Uploads(Vec<Track>),
-    Account { name: Option<String>, photo: Option<String> },
+    Account {
+        name: Option<String>,
+        photo: Option<String>,
+    },
     Channels(Channels),
     /// A `Req::SwitchChannel` is done (requests go as `epoch` now), or `error` says why it isn't.
-    SwitchedChannel { page_id: Option<String>, epoch: u64, error: Option<String> },
+    SwitchedChannel {
+        page_id: Option<String>,
+        epoch: u64,
+        error: Option<String>,
+    },
     ServerQueue(ytm::ServerQueue),
     /// Upload finished: how many files went up, and which failed.
-    Uploaded { done: usize, failed: Vec<String> },
-    Downloaded { title: String, path: PathBuf },
+    Uploaded {
+        done: usize,
+        failed: Vec<String>,
+    },
+    Downloaded {
+        title: String,
+        path: PathBuf,
+    },
     /// Every source's lyrics for a song (empty when nobody has them).
-    Lyrics { video_id: String, lyrics: LyricsSet },
-    Segments { video_id: String, segments: Vec<crate::sponsorblock::Segment> },
+    Lyrics {
+        video_id: String,
+        lyrics: LyricsSet,
+    },
+    Segments {
+        video_id: String,
+        segments: Vec<crate::sponsorblock::Segment>,
+    },
     /// Romanization/translation for one source's lines, arriving after them.
-    LyricsExtras { video_id: String, source: String, target: String, extras: crate::translate::Extras },
-    Art { key: String, art: Art },
+    LyricsExtras {
+        video_id: String,
+        source: String,
+        target: String,
+        extras: crate::translate::Extras,
+    },
+    Art {
+        key: String,
+        art: Art,
+    },
     /// Apple's page for an artist, when there is one (`None`: no match, or no token).
-    AppleArtist { id: String, info: Option<crate::apple::Artwork> },
+    AppleArtist {
+        id: String,
+        info: Option<crate::apple::Artwork>,
+    },
     /// Apple's motion sleeve for a release; `key` is what the UI asked it for.
-    AppleCover { key: String, motion: Option<crate::apple::Motion> },
+    AppleCover {
+        key: String,
+        motion: Option<crate::apple::Motion>,
+    },
     /// A signature for an artist, already whitened for the header.
-    ArtistSignature { key: String, signature: Option<crate::artist_signature::Signature> },
-    Radio { seed: String, tracks: Vec<Track> },
+    ArtistSignature {
+        key: String,
+        signature: Option<crate::artist_signature::Signature>,
+    },
+    Radio {
+        seed: String,
+        tracks: Vec<Track>,
+    },
     /// What was asked to play (a `Req::PlayCollection`), and its songs.
-    PlayQueue { target: Target, tracks: Vec<Track> },
-    Liked { video_id: String, like: bool },
+    PlayQueue {
+        target: Target,
+        tracks: Vec<Track>,
+    },
+    Liked {
+        video_id: String,
+        like: bool,
+    },
     /// A run of likes or unlikes: `taken` just went through, `done` of `total` tried.
-    LikeProgress { taken: Vec<String>, done: usize, total: usize, like: bool },
+    LikeProgress {
+        taken: Vec<String>,
+        done: usize,
+        total: usize,
+        like: bool,
+    },
     /// The songs YouTube Music took, and the ones it refused.
-    LikedMany { video_ids: Vec<String>, failed: Vec<String>, like: bool },
-    PlaylistCreated { id: String, songs: usize },
-    PlaylistChanged { id: String, message: &'static str },
+    LikedMany {
+        video_ids: Vec<String>,
+        failed: Vec<String>,
+        like: bool,
+    },
+    PlaylistCreated {
+        id: String,
+        songs: usize,
+    },
+    PlaylistChanged {
+        id: String,
+        message: &'static str,
+    },
     Collaboration(ytm::Collaboration),
     /// Playback for `generation` failed before reaching the audio engine.
-    PlayError { generation: u64, msg: String },
-    /// What `generation` is playing from a hi-res source (codec, rate, depth, size).
-    AudioInfo { generation: u64, info: crate::hires::Info },
-    /// What `generation`'s decoder is being fed, whatever the source (stats for nerds).
-    StreamStats { generation: u64, stats: stream::Stats },
+    PlayError {
+        generation: u64,
+        msg: String,
+    },
+    /// What `generation` is playing when stream metadata is available (codec, rate, depth, size).
+    AudioInfo {
+        generation: u64,
+        info: crate::hires::Info,
+        fresh_quality: bool,
+    },
     /// Play `generation` is the song version of the music video that was asked for
     /// (`None`: that song wouldn't start, and the music video plays after all).
-    PlayingAs { generation: u64, listed: String, song: Option<Track> },
+    PlayingAs {
+        generation: u64,
+        listed: String,
+        song: Option<Track>,
+    },
     LoggedIn(bool),
     /// A past search left the account's history; the list already shows it gone.
     SearchForgotten,
@@ -307,6 +500,20 @@ pub enum Resp {
 impl Resp {
     /// An answer that belongs to the signed-in account and channel it was asked as.
     fn is_account_scoped(&self) -> bool {
+        if matches!(
+            self,
+            Resp::Collection { c, .. } if c.id == "LM"
+        ) {
+            return true;
+        }
+
+        if matches!(
+            self,
+            Resp::CollectionMore { id, .. } if id == "LM"
+        ) {
+            return true;
+        }
+
         matches!(
             self,
             Resp::Home(_)
@@ -328,7 +535,13 @@ impl Resp {
     /// An album or playlist load that ends without more songs: also sent when it fails,
     /// so the page stops waiting for it.
     fn ended(id: String, load: u64) -> Self {
-        Resp::CollectionMore { id, load, tracks: Vec::new(), set_ids: Vec::new(), more: false }
+        Resp::CollectionMore {
+            id,
+            load,
+            tracks: Vec::new(),
+            set_ids: Vec::new(),
+            more: false,
+        }
     }
 }
 
@@ -376,7 +589,12 @@ async fn like_one(api: &ytmapi::Api, id: &str, like: bool) -> bool {
 /// Returns the ones taken and the ones refused; unlikes still listed once checking stops
 /// getting anywhere count as refused, likes don't (songs that can't be played are liked but not listed).
 /// One run at a time, transfers included (`LIKES`); `progress(None, 0)` while waiting its turn.
-pub async fn like_many(api: &ytmapi::Api, ids: Vec<String>, like: bool, mut progress: impl FnMut(Option<&str>, usize)) -> (Vec<String>, Vec<String>) {
+pub async fn like_many(
+    api: &ytmapi::Api,
+    ids: Vec<String>,
+    like: bool,
+    mut progress: impl FnMut(Option<&str>, usize),
+) -> (Vec<String>, Vec<String>) {
     let epoch = api.epoch();
     let _turn = match LIKES.try_lock() {
         Ok(turn) => turn,
@@ -387,7 +605,10 @@ pub async fn like_many(api: &ytmapi::Api, ids: Vec<String>, like: bool, mut prog
     };
     // A channel switch went first: these were picked in the other channel's lists.
     if api.epoch() != epoch {
-        log::info!("likes: {} not sent, the account or channel changed while they waited", ids.len());
+        log::info!(
+            "likes: {} not sent, the account or channel changed while they waited",
+            ids.len()
+        );
         return (Vec::new(), ids);
     }
     let total = ids.len();
@@ -407,15 +628,24 @@ pub async fn like_many(api: &ytmapi::Api, ids: Vec<String>, like: bool, mut prog
             break;
         }
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-        let listed: std::collections::HashSet<String> = match ytm::playlist(api, "LM", true, None).await {
-            Ok(lm) => lm.tracks.into_iter().map(|t| t.id).collect(),
-            Err(e) => {
-                log::warn!("checking likes: {e:#}");
-                break;
-            }
-        };
-        let left: Vec<String> = ids.iter().filter(|id| listed.contains(*id) != like && !failed.contains(*id)).cloned().collect();
-        log::debug!("like={like} check {round}: Liked Music lists {}, {} of {total} not taken yet", listed.len(), left.len());
+        let listed: std::collections::HashSet<String> =
+            match ytm::playlist(api, "LM", true, None).await {
+                Ok(lm) => lm.tracks.into_iter().map(|t| t.id).collect(),
+                Err(e) => {
+                    log::warn!("checking likes: {e:#}");
+                    break;
+                }
+            };
+        let left: Vec<String> = ids
+            .iter()
+            .filter(|id| listed.contains(*id) != like && !failed.contains(*id))
+            .cloned()
+            .collect();
+        log::debug!(
+            "like={like} check {round}: Liked Music lists {}, {} of {total} not taken yet",
+            listed.len(),
+            left.len()
+        );
         if left.is_empty() {
             break;
         }
@@ -447,7 +677,7 @@ const PLAY_SONG_WAIT: std::time::Duration = std::time::Duration::from_millis(250
 const PREFETCH_SONG_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 /// How long playback waits for the hi-res sources before falling back to YouTube. A cold
 /// addon mints a lossless URL in a few seconds, and every source is asked at once.
-const HIRES_WAIT: std::time::Duration = std::time::Duration::from_secs(12);
+const HIRES_WAIT: std::time::Duration = std::time::Duration::from_secs(75);
 
 #[derive(Clone)]
 pub struct Backend {
@@ -471,6 +701,7 @@ pub struct Backend {
     /// High quality: with Premium, every song goes through the signed-in web player
     /// for its 256 kbps stream instead of the anonymous 128 kbps one.
     hq: Arc<std::sync::atomic::AtomicBool>,
+    hq_revision: Arc<std::sync::atomic::AtomicU64>,
     /// The listener's hi-res addons, in the order their links were given.
     hires: Arc<std::sync::RwLock<Vec<Arc<hires::Client>>>>,
     /// Ask the addons for Dolby Atmos renditions when they offer one.
@@ -505,9 +736,31 @@ impl Backend {
         if crate::proxy::needs_relay()
             && let Err(e) = rt.block_on(crate::proxy::start_relay())
         {
-            log::warn!("proxy relay: {e:#}");
+            // Child windows fail closed in `pass_to` if the relay cannot start.
+            log::warn!(
+                "proxy relay could not be started; proxied sign-in windows will be unavailable: {e:#}"
+            );
         }
-        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), hires: Default::default(), atmos: Default::default(), reverted: Default::default(), songs: Default::default() };
+        let backend = Self {
+            rt: Arc::new(rt),
+            api,
+            tx,
+            audio,
+            wake,
+            prefetched: Default::default(),
+            current: Default::default(),
+            data_dir,
+            lyrics,
+            translate,
+            jsc,
+            premium: Arc::new(tokio::sync::Mutex::new(Err(None))),
+            hq: Default::default(),
+            hq_revision: Default::default(),
+            hires: Default::default(),
+            atmos: Default::default(),
+            reverted: Default::default(),
+            songs: Default::default(),
+        };
         backend.keep_signed_in();
         Ok(backend)
     }
@@ -524,7 +777,7 @@ impl Backend {
                     match this.api.rotate().await {
                         Ok(()) => log::debug!("session cookies refreshed"),
                         Err(e) if e.is::<webmusic::Revoked>() => this.check_session().await,
-                        Err(e) => log::info!("refreshing session cookies failed: {e:#}"),
+                        Err(_) => log::info!("refreshing session cookies failed"),
                     }
                 }
                 tokio::time::sleep(EVERY).await;
@@ -548,21 +801,30 @@ impl Backend {
         // page), and a refused rotation alone isn't proof either: the clients whose
         // sessions last never sign out on their own.
         for attempt in 0..2 {
-            if let Err(e) = self.api.rotate().await {
-                log::info!("rotating cookies while checking the session: {e:#}");
+            if self.api.rotate().await.is_err() {
+                log::info!("rotating cookies while checking the session failed");
             }
-            let Some(account) = self.api.account() else { return };
+            let Some(account) = self.api.account() else {
+                return;
+            };
             match self.api.session_from_cookie(&account.cookie).await {
                 Ok(_) => return,
                 Err(e) if e.is::<ytmapi::NotSignedIn>() => {
-                    log::warn!("signed-in session looks signed out ({}): {e:#}", if attempt == 0 { "checking again in a minute" } else { "twice" });
+                    log::warn!(
+                        "signed-in session looks signed out ({})",
+                        if attempt == 0 {
+                            "checking again in a minute"
+                        } else {
+                            "twice"
+                        }
+                    );
                     if attempt == 0 {
                         tokio::time::sleep(std::time::Duration::from_secs(60)).await;
                     }
                 }
                 // Offline, throttled or similar: nothing learned.
-                Err(e) => {
-                    log::info!("couldn't check the session: {e:#}");
+                Err(_) => {
+                    log::info!("couldn't check the session");
                     return;
                 }
             }
@@ -570,14 +832,18 @@ impl Backend {
         log::warn!("signed-in session no longer valid");
         self.forget_session().await;
         let _ = self.tx.send(Resp::LoggedIn(false));
-        let _ = self.tx.send(Resp::Error("Your YouTube sign-in expired. Sign in again to get your library back".into()));
+        let _ = self.tx.send(Resp::Error(
+            "Your YouTube sign-in expired. Sign in again to get your library back".into(),
+        ));
         self.wake();
     }
 
     /// Act as another of the account's channels. Not while likes of a selection or a
     /// transfer are running: they'd go on as the new channel.
     async fn switch_channel(&self, page_id: Option<String>, epoch: u64) -> anyhow::Result<u64> {
-        let _likes = LIKES.try_lock().map_err(|_| anyhow::anyhow!("Wait until the likes going through are done"))?;
+        let _likes = LIKES
+            .try_lock()
+            .map_err(|_| anyhow::anyhow!("Wait until the likes going through are done"))?;
         // A Premium check running now is for the old channel: let it finish, then forget it.
         let mut premium = self.premium.lock().await;
         let epoch = self.api.switch_channel(page_id, epoch)?;
@@ -634,22 +900,49 @@ impl Backend {
         self.rt.spawn(async move {
             // A panic in a handler (or a library it calls) fails just this request,
             // reported like any other error.
-            let resp = match task.await {
+            let mut resp = match task.await {
                 Ok(resp) => resp,
                 Err(e) if e.is_panic() => {
                     log::error!("{what}: request panicked");
                     match play_gen {
-                        Some(generation) => Some(Resp::PlayError { generation, msg: "YouTube didn't respond properly".into() }),
-                        None => (!quiet).then(|| Resp::Error(format!("{what} failed: YouTube didn't respond properly"))),
+                        Some(generation) => Some(Resp::PlayError {
+                            generation,
+                            msg: "YouTube didn't respond properly".into(),
+                        }),
+                        None => (!quiet).then(|| {
+                            Resp::Error(format!("{what} failed: YouTube didn't respond properly"))
+                        }),
                     }
                 }
                 Err(_) => None,
             };
             // An album or playlist load that failed ends too, so its page stops waiting.
             if let Some((id, load)) = collection
-                && !matches!(resp, Some(Resp::Collection { .. } | Resp::CollectionMore { .. }))
+                && !matches!(
+                    resp,
+                    Some(Resp::Collection { .. } | Resp::CollectionMore { .. })
+                )
             {
-                let _ = this.tx.send(Resp::ended(id, load));
+                if id == "LM" {
+                    // COMMANDZTAIN_BUILD71_CACHE_FALLBACK
+                    //
+                    // The completion event updates the
+                    // liked-song cache status without
+                    // raising a generic playlist error.
+                    if this.api.epoch() == epoch {
+                        let _ = this.tx.send(Resp::ended(id, load));
+
+                        this.wake();
+                    }
+
+                    log::info!("liked cache: refresh unavailable");
+
+                    resp = None;
+                } else {
+                    let _ = this.tx.send(Resp::ended(id, load));
+
+                    this.wake();
+                }
             }
             // Asked as another sign-in or channel than the one now used: it isn't this one's.
             let resp = resp.filter(|r| {
@@ -684,17 +977,77 @@ impl Backend {
                 }
                 Req::Explore(preferred_artists) => self.explore(&preferred_artists, me).await?,
                 Req::Search(query) => self.search(query, me).await?,
+                Req::VideoSearch(query) => {
+                    let (videos, error) = match ytm::search_videos(api, &query, me).await {
+                        Ok(videos) => (videos, None),
+                        Err(e) => (Vec::new(), Some(e.to_string())),
+                    };
+                    Resp::VideoSearch {
+                        query,
+                        videos,
+                        error,
+                    }
+                }
                 Req::Suggest { query, round } => {
-                    let terms = ytm::suggestions(api, &query, me).await?.into_iter().take(8).collect();
-                    Resp::Suggest { query, round, terms }
+                    let terms = ytm::suggestions(api, &query, me)
+                        .await?
+                        .into_iter()
+                        .take(8)
+                        .collect();
+                    Resp::Suggest {
+                        query,
+                        round,
+                        terms,
+                    }
                 }
                 Req::ForgetSearch(token) => {
                     ytm::forget_search(api, &token).await?;
                     Resp::SearchForgotten
                 }
-                Req::Album { id, load } => Resp::Collection { load, c: ytm::album(api, &id).await?, more: false },
-                Req::Playlist { id, load, stream: false } => Resp::Collection { load, c: ytm::playlist(api, &id, me, None).await?, more: false },
-                Req::Playlist { id, load, stream: true } => self.stream_playlist(id, load, me).await?,
+                Req::Album { id, load } => Resp::Collection {
+                    load,
+                    c: ytm::album(api, &id).await?,
+                    more: false,
+                },
+                Req::Playlist { id, load, .. } if id == "LM" => {
+                    let epoch = api.epoch();
+
+                    let scope = self
+                        .liked_cache_scope()
+                        .ok_or_else(|| anyhow::anyhow!("Sign in to synchronize liked songs"))?;
+
+                    let c = ytm::liked_snapshot(api).await?;
+
+                    anyhow::ensure!(
+                        api.epoch() == epoch && self.liked_cache_scope().as_ref() == Some(&scope),
+                        "Account changed during library sync"
+                    );
+
+                    if let Err(e) = self.write_liked_cache(&scope, &c, load) {
+                        log::warn!("liked cache: save failed: {e:#}");
+                    }
+
+                    Resp::Collection {
+                        load,
+                        c,
+                        more: false,
+                    }
+                }
+
+                Req::Playlist {
+                    id,
+                    load,
+                    stream: false,
+                } => Resp::Collection {
+                    load,
+                    c: ytm::playlist(api, &id, me, None).await?,
+                    more: false,
+                },
+                Req::Playlist {
+                    id,
+                    load,
+                    stream: true,
+                } => self.stream_playlist(id, load, me).await?,
                 Req::Artist(id) => Resp::Artist(ytm::artist(api, &id).await?),
                 Req::Library => self.library().await?,
                 Req::History => Resp::History(ytm::history(api).await?),
@@ -706,15 +1059,29 @@ impl Backend {
                 Req::Channels => {
                     let epoch = api.epoch();
                     let list = ytm::channels(api).await?;
-                    Resp::Channels(Channels { list, current: api.account().and_then(|a| a.channel().map(str::to_owned)), epoch })
+                    Resp::Channels(Channels {
+                        list,
+                        current: api.account().and_then(|a| a.channel().map(str::to_owned)),
+                        epoch,
+                    })
                 }
-                Req::SwitchChannel { page_id, epoch } => match self.switch_channel(page_id.clone(), epoch).await {
-                    Ok(epoch) => Resp::SwitchedChannel { page_id, epoch, error: None },
-                    Err(e) => {
-                        log::warn!("switching channel failed: {e:#}");
-                        Resp::SwitchedChannel { page_id, epoch, error: Some(e.to_string()) }
+                Req::SwitchChannel { page_id, epoch } => {
+                    match self.switch_channel(page_id.clone(), epoch).await {
+                        Ok(epoch) => Resp::SwitchedChannel {
+                            page_id,
+                            epoch,
+                            error: None,
+                        },
+                        Err(e) => {
+                            log::warn!("switching channel failed: {e:#}");
+                            Resp::SwitchedChannel {
+                                page_id,
+                                epoch,
+                                error: Some(e.to_string()),
+                            }
+                        }
                     }
-                },
+                }
                 Req::ServerQueue => match ytm::server_queue(api).await? {
                     Some(q) => Resp::ServerQueue(q),
                     None => return Ok(None),
@@ -722,38 +1089,76 @@ impl Backend {
                 Req::Upload(files) => self.upload(&files).await?,
                 Req::Lyrics(track) => {
                     let video_id = track.id.clone();
-                    Resp::Lyrics { lyrics: self.lyrics_for(&track).await, video_id }
+                    Resp::Lyrics {
+                        lyrics: self.lyrics_for(&track).await,
+                        video_id,
+                    }
                 }
                 Req::Segments { video_id } => {
                     let segments = crate::sponsorblock::segments(&self.http(), &video_id).await?;
                     Resp::Segments { video_id, segments }
                 }
-                Req::LyricsExtras { video_id, source, lines, lang, target } => {
+                Req::LyricsExtras {
+                    video_id,
+                    source,
+                    lines,
+                    lang,
+                    target,
+                } => {
                     let key = format!("{video_id}_{source}");
-                    let Some(extras) = self.translate.extras(&key, &lines, lang.as_deref(), &target).await else { return Ok(None) };
-                    Resp::LyricsExtras { video_id, source, target, extras }
+                    let Some(extras) = self
+                        .translate
+                        .extras(&key, &lines, lang.as_deref(), &target)
+                        .await
+                    else {
+                        return Ok(None);
+                    };
+                    Resp::LyricsExtras {
+                        video_id,
+                        source,
+                        target,
+                        extras,
+                    }
                 }
                 Req::Art { key, url } => {
                     // The backdrop is a 64 px blur; fetch near that, not the 544 px art.
                     let url = model::sized(&url, 2 * crate::art::SIZE);
-                    let bytes = self.http().get(&url).send().await?.error_for_status()?.bytes().await?;
-                    let art = tokio::task::spawn_blocking(move || crate::art::process(&bytes)).await??;
+                    let bytes = self
+                        .http()
+                        .get(&url)
+                        .send()
+                        .await?
+                        .error_for_status()?
+                        .bytes()
+                        .await?;
+                    let art =
+                        tokio::task::spawn_blocking(move || crate::art::process(&bytes)).await??;
                     Resp::Art { key, art }
                 }
                 Req::AppleArtist { id, name } => {
                     let info = crate::apple::artist(&self.http(), &name).await;
-                    log::info!("apple artist '{name}': {}", match &info {
-                        Some(a) => match &a.logo {
-                            Some(l) => format!("'{}' wordmark {}x{}", a.name, l.w, l.h),
-                            None => format!("'{}' in type (no wordmark)", a.name),
-                        },
-                        None => "no answer".to_owned(),
-                    });
+                    log::info!(
+                        "apple artist '{name}': {}",
+                        match &info {
+                            Some(a) => match &a.logo {
+                                Some(l) => format!("'{}' wordmark {}x{}", a.name, l.w, l.h),
+                                None => format!("'{}' in type (no wordmark)", a.name),
+                            },
+                            None => "no answer".to_owned(),
+                        }
+                    );
                     Resp::AppleArtist { id, info }
                 }
-                Req::AppleCover { key, album, artist, title } => {
+                Req::AppleCover {
+                    key,
+                    album,
+                    artist,
+                    title,
+                } => {
                     let motion = match title.as_deref() {
-                        Some(t) => crate::apple::song_motion(&self.http(), t, &artist, Some(&album)).await,
+                        Some(t) => {
+                            crate::apple::song_motion(&self.http(), t, &artist, Some(&album)).await
+                        }
                         None => crate::apple::album_motion(&self.http(), &album, &artist).await,
                     };
                     if motion.is_none() {
@@ -761,18 +1166,28 @@ impl Backend {
                     }
                     Resp::AppleCover { key, motion }
                 }
-                Req::ArtistSignature { key, endpoint, name } => {
-                    let signature = crate::artist_signature::lookup(&self.http(), &endpoint, &name).await;
-                    log::info!("artist signature: {}", match &signature {
-                        Some(s) => format!("found one for '{name}' ({}x{})", s.width, s.height),
-                        None => format!("none for '{name}'"),
-                    });
+                Req::ArtistSignature {
+                    key,
+                    endpoint,
+                    name,
+                } => {
+                    let signature =
+                        crate::artist_signature::lookup(&self.http(), &endpoint, &name).await;
+                    log::info!(
+                        "artist signature: {}",
+                        match &signature {
+                            Some(s) => format!("found one for '{name}' ({}x{})", s.width, s.height),
+                            None => format!("none for '{name}'"),
+                        }
+                    );
                     Resp::ArtistSignature { key, signature }
                 }
                 Req::Radio { seed, song_of } => {
                     // A music video's radio is music videos; its song's is songs, as from the
                     // song itself. The lookup is shared with its play's (one per video).
-                    let song = self.song_version(&seed, song_of.as_ref(), PREFETCH_SONG_WAIT).await;
+                    let song = self
+                        .song_version(&seed, song_of.as_ref(), PREFETCH_SONG_WAIT)
+                        .await;
                     let from = song.as_ref().map_or(&seed, |s| &s.id);
                     let mut tracks = ytm::radio(api, from, false, 50).await?;
                     // The radio starts with its seed, which is playing already.
@@ -788,15 +1203,49 @@ impl Backend {
                     };
                     Resp::PlayQueue { target, tracks }
                 }
-                Req::Download { track: t, for_video } => {
+                Req::Download {
+                    track: t,
+                    for_video,
+                } => {
                     let path = self.download(&t, for_video).await?;
-                    Resp::Downloaded { title: t.title, path }
+                    Resp::Downloaded {
+                        title: t.title,
+                        path,
+                    }
                 }
-                Req::Play { video_id, generation, at, report, song_of, song, track } => match self.start_playback(&video_id, song_of.as_ref(), song, track.as_ref(), generation, at, report).await {
+                Req::Play {
+                    video_id,
+                    generation,
+                    at,
+                    report,
+                    fresh_quality,
+                    song_of,
+                    song,
+                    track,
+                } => match self
+                    .start_playback(
+                        &video_id,
+                        song_of.as_ref(),
+                        song,
+                        track.as_ref(),
+                        generation,
+                        at,
+                        report,
+                        fresh_quality,
+                    )
+                    .await
+                {
                     Ok(()) => return Ok(None),
-                    Err(e) => Resp::PlayError { generation, msg: format!("{e:#}") },
+                    Err(e) => Resp::PlayError {
+                        generation,
+                        msg: format!("{e:#}"),
+                    },
                 },
-                Req::Prefetch { video_id, song_of, track } => {
+                Req::Prefetch {
+                    video_id,
+                    song_of,
+                    track,
+                } => {
                     self.prefetch(video_id, song_of, track).await?;
                     return Ok(None);
                 }
@@ -807,7 +1256,10 @@ impl Backend {
                 Req::LikeMany { video_ids, like } => self.like_many(video_ids, like).await?,
                 Req::Dislike(video_id) => {
                     ytm::dislike(api, &video_id).await?;
-                    Resp::Liked { video_id, like: false }
+                    Resp::Liked {
+                        video_id,
+                        like: false,
+                    }
                 }
                 Req::CreatePlaylist { title, video_ids } => {
                     let id = match video_ids.as_slice() {
@@ -815,23 +1267,46 @@ impl Backend {
                         [one] => ytm::create_playlist(api, &title, Some(one)).await?,
                         many => ytm::create_playlist_with(api, &title, many).await?,
                     };
-                    Resp::PlaylistCreated { id, songs: video_ids.len() }
+                    Resp::PlaylistCreated {
+                        id,
+                        songs: video_ids.len(),
+                    }
                 }
-                Req::EditPlaylist { id, title, description, privacy } => {
+                Req::EditPlaylist {
+                    id,
+                    title,
+                    description,
+                    privacy,
+                } => {
                     ytm::edit_playlist(api, &id, &title, &description, privacy.as_deref()).await?;
-                    Resp::PlaylistChanged { id, message: "Playlist updated" }
+                    Resp::PlaylistChanged {
+                        id,
+                        message: "Playlist updated",
+                    }
                 }
-                Req::AddToPlaylist { playlist_id, video_ids } => {
+                Req::AddToPlaylist {
+                    playlist_id,
+                    video_ids,
+                } => {
                     ytm::add_videos(api, &playlist_id, &video_ids).await?;
-                    Resp::PlaylistChanged { id: playlist_id, message: "Added to playlist" }
+                    Resp::PlaylistChanged {
+                        id: playlist_id,
+                        message: "Added to playlist",
+                    }
                 }
                 Req::RemoveFromPlaylist { playlist_id, items } => {
                     ytm::remove_videos(api, &playlist_id, &items).await?;
-                    Resp::PlaylistChanged { id: playlist_id, message: "Removed from playlist" }
+                    Resp::PlaylistChanged {
+                        id: playlist_id,
+                        message: "Removed from playlist",
+                    }
                 }
                 Req::DeletePlaylist(id) => {
                     ytm::delete_playlist(api, &id).await?;
-                    Resp::PlaylistChanged { id, message: "Playlist deleted" }
+                    Resp::PlaylistChanged {
+                        id,
+                        message: "Playlist deleted",
+                    }
                 }
                 Req::Collaboration(id) => Resp::Collaboration(ytm::collaboration(api, &id).await?),
                 Req::SetCollaboration { info, change } => {
@@ -840,7 +1315,14 @@ impl Backend {
                 }
                 Req::SaveCollection { id, save } => {
                     ytm::save_collection(api, &id, save).await?;
-                    Resp::PlaylistChanged { id, message: if save { "Saved to library" } else { "Removed from library" } }
+                    Resp::PlaylistChanged {
+                        id,
+                        message: if save {
+                            "Saved to library"
+                        } else {
+                            "Removed from library"
+                        },
+                    }
                 }
                 Req::SetCookie(input) => {
                     self.set_cookie(&input).await?;
@@ -868,7 +1350,11 @@ impl Backend {
         let (charts, new) = tokio::join!(ytm::charts(api), ytm::new_albums(api, me));
         let charts = charts?;
         Ok(Resp::Explore(Explore {
-            new_albums: popular_new_albums(&new.unwrap_or_default(), &charts.artists, preferred_artists),
+            new_albums: popular_new_albums(
+                &new.unwrap_or_default(),
+                &charts.artists,
+                preferred_artists,
+            ),
             charts: charts.playlists,
             top: charts.top,
         }))
@@ -912,7 +1398,9 @@ impl Backend {
         Ok(Resp::Library(Library {
             playlists_failed: pls.is_err(),
             albums_failed: albums.is_err(),
-            playlists: pls.map(|p| p.into_iter().filter(saved_playlist_visible).collect()).unwrap_or_default(),
+            playlists: pls
+                .map(|p| p.into_iter().filter(saved_playlist_visible).collect())
+                .unwrap_or_default(),
             albums: albums.unwrap_or_default(),
         }))
     }
@@ -920,10 +1408,15 @@ impl Backend {
     /// Upload songs, then refresh the uploads while YouTube Music processes them.
     async fn upload(&self, files: &[PathBuf]) -> anyhow::Result<Resp> {
         let api = &*self.api;
-        let session = api.account().ok_or_else(|| anyhow::anyhow!("sign in to upload music"))?;
+        let session = api
+            .account()
+            .ok_or_else(|| anyhow::anyhow!("sign in to upload music"))?;
         let (mut done, mut failed) = (0, Vec::new());
         for f in files {
-            let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let name = f
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
             match session.upload(&self.http(), f).await {
                 Ok(()) => done += 1,
                 Err(e) => {
@@ -951,26 +1444,83 @@ impl Backend {
     /// Open the next song's stream ahead of time, once the playing one has downloaded.
     /// `song_of`: the music video it stands for, whose song version is what will play.
     /// `track`: the song as listed, for a hi-res source's search.
-    async fn prefetch(&self, video_id: String, song_of: Option<Track>, track: Option<Track>) -> anyhow::Result<()> {
+    async fn prefetch(
+        &self,
+        video_id: String,
+        song_of: Option<Track>,
+        track: Option<Track>,
+    ) -> anyhow::Result<()> {
         // For the play it was asked during: a skip in the meantime makes it moot.
         let generation = self.audio.status.wanted_gen.load(Ordering::Relaxed);
+        let quality_revision = self.hq_revision.load(Ordering::Relaxed);
         // Looked up now, so the play doesn't wait for it.
-        let song = self.song_version(&video_id, song_of.as_ref(), PREFETCH_SONG_WAIT).await;
+        let song = self
+            .song_version(&video_id, song_of.as_ref(), PREFETCH_SONG_WAIT)
+            .await;
         let meta = song.clone().or_else(|| song_of.clone()).or_else(|| track);
         let video_id = song.map_or(video_id, |s| s.id);
         // Let the playing song finish downloading first: it gets the whole bandwidth.
-        let playing = self.current.lock().unwrap().as_ref().map(|(_, s)| s.clone());
+        let playing = self
+            .current
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|(_, s)| s.clone());
         if let Some(s) = playing {
-            s.finished().await;
+            let started = std::time::Instant::now();
+
+            loop {
+                // A manual skip or another playback
+                // generation invalidates this request.
+                if self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation {
+                    return Ok(());
+                }
+
+                if s.error().is_some() {
+                    return Ok(());
+                }
+
+                if s.has_prefetch_margin() {
+                    log::debug!(
+                        "prefetch {video_id}: current stream has buffer margin after {:?}",
+                        started.elapsed(),
+                    );
+
+                    break;
+                }
+
+                // Yield without blocking the audio
+                // thread or the application's UI.
+                if tokio::time::timeout(std::time::Duration::from_millis(250), s.finished())
+                    .await
+                    .is_ok()
+                {
+                    break;
+                }
+            }
         }
         if self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation
-            || self.prefetched.lock().unwrap().as_ref().is_some_and(|(id, _)| *id == video_id)
+            || self
+                .prefetched
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|(id, _)| *id == video_id)
         {
             return Ok(());
         }
         log::debug!("prefetch {video_id}");
-        let shared = self.open_stream(&video_id, true, meta.as_ref()).await?;
-        if let Some((_, old)) = self.prefetched.lock().unwrap().replace((video_id, shared)) {
+        let shared = self
+            .open_stream(&video_id, true, meta.as_ref(), false)
+            .await?;
+        let mut slot = self.prefetched.lock().unwrap();
+        if self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation
+            || self.hq_revision.load(Ordering::Relaxed) != quality_revision
+        {
+            shared.cancel();
+            return Ok(());
+        }
+        if let Some((_, old)) = slot.replace((video_id, shared)) {
             old.cancel();
         }
         Ok(())
@@ -994,7 +1544,8 @@ impl Backend {
         });
         // Dev hook: YTM_LYRICS_FAIL=<source key>[,<key>…] makes those sources come back empty.
         if let Ok(fail) = std::env::var("YTM_LYRICS_FAIL") {
-            set.sources.retain(|l| !fail.split(',').any(|k| k.trim() == l.provider.key()));
+            set.sources
+                .retain(|l| !fail.split(',').any(|k| k.trim() == l.provider.key()));
         }
         set
     }
@@ -1005,8 +1556,16 @@ impl Backend {
     /// counts too: starting a song clears it, and a restored session sets it.
     async fn stream_duration(&self, video_id: &str) -> Option<u32> {
         for _ in 0..150 {
-            let ms = self.current.lock().unwrap().as_ref().filter(|(id, _)| id == video_id).map(|(_, s)| s.duration_ms);
-            let ms = ms.filter(|ms| *ms > 0).or_else(|| self.audio.status.duration().map(|d| d.as_millis() as u64));
+            let ms = self
+                .current
+                .lock()
+                .unwrap()
+                .as_ref()
+                .filter(|(id, _)| id == video_id)
+                .map(|(_, s)| s.duration_ms);
+            let ms = ms
+                .filter(|ms| *ms > 0)
+                .or_else(|| self.audio.status.duration().map(|d| d.as_millis() as u64));
             if let Some(ms) = ms.filter(|ms| *ms > 0) {
                 return Some((ms / 1000) as u32);
             }
@@ -1020,11 +1579,14 @@ impl Backend {
     async fn set_cookie(&self, cookie: &str) -> anyhow::Result<()> {
         let cookie = cookie.trim();
         anyhow::ensure!(!cookie.is_empty(), "no youtube.com cookies found");
-        let session = self.api.session_from_cookie(cookie).await.inspect_err(|e| {
-            // Names only, never values: enough to see whether SAPISID etc. arrived.
-            let names: Vec<&str> = cookie.split(';').filter_map(|kv| kv.trim().split('=').next()).take(40).collect();
-            log::warn!("cookie sign-in rejected: {e:#}; cookie names: {names:?}");
-        })?;
+        let session = self
+            .api
+            .session_from_cookie(cookie)
+            .await
+            .inspect_err(|_| {
+                // Do not log a raw authentication error or any cookie-derived text.
+                log::warn!("cookie sign-in rejected");
+            })?;
         self.api.sign_in(session);
         // The sign-in window's copy of the session would go stale as the app takes new
         // cookies, and opening it again would show Google the old ones, which it treats
@@ -1034,7 +1596,17 @@ impl Backend {
         Ok(())
     }
 
-    async fn start_playback(&self, listed: &str, song_of: Option<&Track>, carried: Option<Track>, track: Option<&Track>, generation: u64, at: std::time::Duration, report: bool) -> anyhow::Result<()> {
+    async fn start_playback(
+        &self,
+        listed: &str,
+        song_of: Option<&Track>,
+        carried: Option<Track>,
+        track: Option<&Track>,
+        generation: u64,
+        at: std::time::Duration,
+        report: bool,
+        fresh_quality: bool,
+    ) -> anyhow::Result<()> {
         let t0 = std::time::Instant::now();
         // A music video plays as its song when one is found in time (or goes on as the
         // one it was). From here on, everything (prefetch, replay, history) goes by what
@@ -1045,15 +1617,35 @@ impl Backend {
             None => self.song_version(listed, song_of, PLAY_SONG_WAIT).await,
         };
         // What a hi-res source is asked for: the song that will play, or the video itself.
-        let meta = song.clone().or_else(|| song_of.cloned()).or_else(|| track.cloned());
+        let meta = song
+            .clone()
+            .or_else(|| song_of.cloned())
+            .or_else(|| track.cloned());
         if self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation {
             return Ok(());
         }
         let mut video_id = song.as_ref().map_or(listed, |s| s.id.as_str()).to_owned();
-        let prefetched = self.prefetched.lock().unwrap().take();
+        let prefetched = self.prefetched.lock().unwrap().take().and_then(|(id, s)| {
+            if fresh_quality {
+                s.cancel();
+                None
+            } else if s.error().is_some() {
+                log::warn!("discarding failed prefetch");
+                s.cancel();
+                None
+            } else {
+                Some((id, s))
+            }
+        });
         // A reverted song must not replay its buffered hi-res copy: it re-resolves to YouTube.
         let reverted = self.reverted.lock().unwrap().contains(&video_id);
-        let replay = self.current.lock().unwrap().take().filter(|(id, s)| !reverted && *id == video_id && s.is_complete()).map(|(_, s)| s);
+        let replay = self
+            .current
+            .lock()
+            .unwrap()
+            .take()
+            .filter(|(id, s)| !fresh_quality && !reverted && *id == video_id && s.is_complete())
+            .map(|(_, s)| s);
         let ready = match prefetched {
             Some((id, s)) if id == video_id => Some(s),
             // Replaying the current song keeps the next one's prefetch.
@@ -1078,35 +1670,53 @@ impl Backend {
                 if self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation {
                     return Ok(());
                 }
-                match self.open_stream(&video_id, false, meta.as_ref()).await {
+                match self
+                    .open_stream(&video_id, false, meta.as_ref(), fresh_quality)
+                    .await
+                {
                     Ok(s) => s,
                     // The song won't play: the music video still does.
                     Err(e) if song.is_some() => {
-                        log::warn!("{listed}'s song {video_id} won't play ({e:#}); playing the music video");
+                        log::warn!(
+                            "{listed}'s song {video_id} won't play ({e:#}); playing the music video"
+                        );
                         (song, video_id) = (None, listed.to_owned());
                         // The UI took the song as playing already.
                         if was_carried {
-                            let _ = self.tx.send(Resp::PlayingAs { generation, listed: listed.to_owned(), song: None });
+                            let _ = self.tx.send(Resp::PlayingAs {
+                                generation,
+                                listed: listed.to_owned(),
+                                song: None,
+                            });
                         }
-                        self.open_stream(listed, false, None).await?
+                        self.open_stream(listed, false, None, false).await?
                     }
                     Err(e) => return Err(e),
                 }
             }
         };
         // If the song's audio won't start after all, the music video plays instead.
-        let fallback = song.is_some().then(|| (self.clone(), listed.to_owned(), report));
+        let fallback = song
+            .is_some()
+            .then(|| (self.clone(), listed.to_owned(), report));
         if let Some(song) = song {
             log::info!("play {listed} as its song {video_id}");
             // Carried over, the UI has it already.
             if !was_carried {
-                let _ = self.tx.send(Resp::PlayingAs { generation, listed: listed.to_owned(), song: Some(song) });
+                let _ = self.tx.send(Resp::PlayingAs {
+                    generation,
+                    listed: listed.to_owned(),
+                    song: Some(song),
+                });
                 (self.wake)();
             }
         }
         let video_id = video_id.as_str();
         *self.current.lock().unwrap() = Some((video_id.to_owned(), shared.clone()));
-        log::debug!("play {video_id} (gen {generation}): stream open in {:?}", t0.elapsed());
+        log::debug!(
+            "play {video_id} (gen {generation}): stream open in {:?}",
+            t0.elapsed()
+        );
         if self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation {
             shared.cancel();
             return Ok(());
@@ -1120,7 +1730,8 @@ impl Backend {
         // header); from the top, the non-seekable one starts sooner.
         let seek = !at.is_zero();
         let shared2 = shared.clone();
-        let report = (report && self.is_logged_in() && reports_plays()).then(|| (self.clone(), video_id.to_owned()));
+        let report = (report && self.is_logged_in() && reports_plays())
+            .then(|| (self.clone(), video_id.to_owned()));
         let open = move || -> anyhow::Result<crate::audio::TrackDecoder> {
             let mut d = stream::decoder(shared.clone(), seek)?;
             if seek {
@@ -1130,39 +1741,71 @@ impl Backend {
         };
         tokio::task::spawn_blocking(move || match open() {
             Ok(decoder) => {
-                log::debug!("play gen {generation}: decoder ready at {at:?} in {:?}", t0.elapsed());
-                let _ = tx.send(Resp::StreamStats { generation, stats: stream::Stats::of(&shared2, &decoder) });
+                log::debug!(
+                    "play gen {generation}: decoder ready at {at:?} in {:?}",
+                    t0.elapsed()
+                );
                 // What a hi-res stream is, as the decoder actually reads it.
                 if let Some(mut info) = shared2.info.clone() {
                     info.sample_rate = Some(rodio::Source::sample_rate(&decoder).get());
                     info.channels = Some(rodio::Source::channels(&decoder).get() as u8);
-                    let _ = tx.send(Resp::AudioInfo { generation, info });
+                    let _ = tx.send(Resp::AudioInfo {
+                        generation,
+                        info,
+                        fresh_quality,
+                    });
+                    wake();
                 }
-                wake();
-                audio.send(AudioCmd::Start { generation, decoder, shared: shared2, at });
+                audio.send(AudioCmd::Start {
+                    generation,
+                    decoder,
+                    shared: shared2,
+                    at,
+                });
                 // Skipped past before it started: that one doesn't count.
-                if let Some((this, id)) = report.filter(|_| audio.status.wanted_gen.load(Ordering::Relaxed) == generation) {
+                if let Some((this, id)) =
+                    report.filter(|_| audio.status.wanted_gen.load(Ordering::Relaxed) == generation)
+                {
                     let rt = this.rt.clone();
                     rt.spawn(async move {
                         match ytm::report_play(&this.api, &id).await {
                             Ok(w) => {
-                                log::debug!("reported play of {id}");
-                                this.report_watchtime(&id, generation, w).await;
+                                log::debug!("playback report sent");
+                                this.report_watchtime(generation, w).await;
                             }
-                            Err(e) => log::warn!("couldn't report play of {id}: {e:#}"),
+                            Err(e) => log::warn!(
+                                "playback report failed; {}",
+                                ytmapi::safe_report_error(&e)
+                            ),
                         }
                     });
                 }
             }
             Err(e) => match fallback {
                 Some((this, listed, report)) => {
-                    log::warn!("{listed}'s song won't start ({e}); playing the music video");
-                    let _ = tx.send(Resp::PlayingAs { generation, listed: listed.clone(), song: None });
-                    this.request(Req::Play { video_id: listed, generation, at, report, song_of: None, song: None, track: None });
+                    log::warn!("song version failed; playing the music video");
+                    let _ = tx.send(Resp::PlayingAs {
+                        generation,
+                        listed: listed.clone(),
+                        song: None,
+                    });
+                    this.request(Req::Play {
+                        video_id: listed,
+                        generation,
+                        at,
+                        report,
+                        fresh_quality: false,
+                        song_of: None,
+                        song: None,
+                        track: None,
+                    });
                     wake();
                 }
                 None => {
-                    let _ = tx.send(Resp::PlayError { generation, msg: format!("decode: {e}") });
+                    let _ = tx.send(Resp::PlayError {
+                        generation,
+                        msg: format!("decode: {e}"),
+                    });
                     wake();
                 }
             },
@@ -1173,7 +1816,7 @@ impl Backend {
     /// Report how much of play `generation` is heard, on the web player's schedule
     /// (10, 20 and 30 s in, then every 40 s), with a last report once it ends or is left.
     /// Each covers the stretch played since the one before; time paused doesn't count.
-    async fn report_watchtime(&self, id: &str, generation: u64, w: ytm::Watchtime) {
+    async fn report_watchtime(&self, generation: u64, w: ytm::Watchtime) {
         // Reported as the sign-in and channel that started it, or not at all.
         let epoch = self.api.epoch();
         let status = &self.audio.status;
@@ -1199,17 +1842,29 @@ impl Backend {
                 continue;
             }
             if self.api.epoch() != epoch {
-                log::debug!("stopped reporting listening time of {id}: the account or channel changed");
+                log::debug!("stopped reporting listening time: the account or channel changed");
                 return;
             }
             if at > from || gone {
-                if let Err(e) = ytm::report_watchtime(&self.api, &w, from, at, started.elapsed().as_secs_f64(), gone).await {
-                    log::warn!("couldn't report listening time of {id}: {e:#}");
+                if let Err(e) = ytm::report_watchtime(
+                    &self.api,
+                    &w,
+                    from,
+                    at,
+                    started.elapsed().as_secs_f64(),
+                    gone,
+                )
+                .await
+                {
+                    log::warn!(
+                        "listening-time report failed; {}",
+                        ytmapi::safe_report_error(&e)
+                    );
                 }
                 from = at;
             }
             if gone {
-                log::debug!("reported listening time of {id}");
+                log::debug!("listening-time reporting ended");
                 return;
             }
             due = flush.next().unwrap_or(due + w.flush_every);
@@ -1224,7 +1879,12 @@ impl Backend {
     /// match. `None` when there's none, it isn't found within `wait`, or the music video
     /// is downloaded (that file plays, offline too). A failed lookup isn't remembered,
     /// so the next play tries again.
-    async fn song_version(&self, listed: &str, song_of: Option<&Track>, wait: std::time::Duration) -> Option<Track> {
+    async fn song_version(
+        &self,
+        listed: &str,
+        song_of: Option<&Track>,
+        wait: std::time::Duration,
+    ) -> Option<Track> {
         let video = song_of.filter(|t| t.id == listed && t.music_video)?;
         if crate::downloads::path(listed).is_some() {
             return None;
@@ -1241,7 +1901,9 @@ impl Backend {
             Some(session) => {
                 let this = self.clone();
                 let check = tokio::spawn(async move { this.is_premium(&session).await });
-                tokio::time::timeout(wait, check).await.is_ok_and(|p| p.unwrap_or(false))
+                tokio::time::timeout(wait, check)
+                    .await
+                    .is_ok_and(|p| p.unwrap_or(false))
             }
             None => false,
         };
@@ -1269,8 +1931,18 @@ impl Backend {
             cell.get_or_try_init(|| async {
                 let found = this.look_up_song(&video, premium).await?;
                 match &found {
-                    Some(s) => log::info!("song version of {} \"{}\": {} \"{}\"", video.id, video.title, s.id, s.title),
-                    None => log::info!("song version of {} \"{}\": none found", video.id, video.title),
+                    Some(s) => log::info!(
+                        "song version of {} \"{}\": {} \"{}\"",
+                        video.id,
+                        video.title,
+                        s.id,
+                        s.title
+                    ),
+                    None => log::info!(
+                        "song version of {} \"{}\": none found",
+                        video.id,
+                        video.title
+                    ),
                 }
                 anyhow::Ok(found)
             })
@@ -1288,7 +1960,9 @@ impl Backend {
                 None
             }
             Err(_) => {
-                log::debug!("song version of {listed}: not found in {wait:?}, playing the music video");
+                log::debug!(
+                    "song version of {listed}: not found in {wait:?}, playing the music video"
+                );
                 None
             }
         }
@@ -1305,17 +1979,58 @@ impl Backend {
         ytm::searched_song(&self.api, video).await
     }
 
-    async fn open_stream(&self, video_id: &str, prefetch: bool, track: Option<&Track>) -> anyhow::Result<Arc<Shared>> {
-        let id = video_id.to_owned();
-        if let Some(shared) = tokio::task::spawn_blocking(move || crate::downloads::open(&id)).await? {
-            return Ok(shared);
+    async fn open_stream(
+        &self,
+        video_id: &str,
+        prefetch: bool,
+        track: Option<&Track>,
+        fresh_quality: bool,
+    ) -> anyhow::Result<Arc<Shared>> {
+        // Manual quality retries ask for online sources, without replacing or
+        // deleting any offline download. Ordinary playback still prefers it.
+        if !fresh_quality {
+            let id = video_id.to_owned();
+            if let Some(shared) =
+                tokio::task::spawn_blocking(move || crate::downloads::open(&id)).await?
+            {
+                return Ok(shared);
+            }
         }
-        let (source, s) = self.resolve(video_id, false, track, true).await?;
+        let (source, s) = match self
+            .resolve(video_id, false, track, true, fresh_quality)
+            .await
+        {
+            Ok(resolved) => resolved,
+            Err(e) if fresh_quality => {
+                // Retain offline playback if the explicit online lookup fails.
+                let id = video_id.to_owned();
+                if let Some(shared) =
+                    tokio::task::spawn_blocking(move || crate::downloads::open(&id)).await?
+                {
+                    return Ok(shared);
+                }
+                return Err(e);
+            }
+            Err(e) => return Err(e),
+        };
         // Atmos arrives already decoded: a complete buffer, no download to run.
         if let Some(data) = s.data {
-            return Ok(Shared::from_bytes_with_format(data, s.duration_ms, s.loudness_db, s.format, s.info));
+            return Ok(Shared::from_bytes_with_format(
+                data,
+                s.duration_ms,
+                s.loudness_db,
+                s.format,
+                s.info,
+            ));
         }
-        let shared = Shared::new(s.size, s.duration_ms, s.loudness_db, s.format.clone(), s.info, prefetch);
+        let shared = Shared::new(
+            s.size,
+            s.duration_ms,
+            s.loudness_db,
+            s.format.clone(),
+            s.info,
+            prefetch,
+        );
         self.rt.spawn(stream::download(
             self.http(),
             s.url,
@@ -1328,13 +2043,21 @@ impl Backend {
     }
 
     /// Resolves a fresh URL from the same source and format, for a download that got a 403.
-    fn refresher(&self, source: Source, video_id: &str, format: stream::Format, track: Option<Track>) -> stream::Refresh {
+    fn refresher(
+        &self,
+        source: Source,
+        video_id: &str,
+        format: stream::Format,
+        track: Option<Track>,
+    ) -> stream::Refresh {
         let (this, id) = (self.clone(), video_id.to_owned());
         Arc::new(move || {
             let (this, id, track) = (this.clone(), id.clone(), track.clone());
             let format = format.clone();
             Box::pin(async move {
-                let s = this.resolve_from(source, &id, format.clone(), track.as_ref()).await?;
+                let s = this
+                    .resolve_from(source, &id, format.clone(), track.as_ref())
+                    .await?;
                 // The buffer is laid out for the format it started with.
                 anyhow::ensure!(s.format == format, "the stream changed format");
                 Ok(s.url)
@@ -1344,20 +2067,51 @@ impl Backend {
 
     /// Download a song into the downloads folder, at the best quality the account gets.
     async fn download(&self, t: &Track, for_video: Option<String>) -> anyhow::Result<PathBuf> {
-        let (source, s) = self.resolve(&t.id, true, Some(t), false).await?;
+        let (source, s) = self.resolve(&t.id, true, Some(t), false, false).await?;
         log::info!("download {}: {} bytes from {source:?}", t.id, s.size);
-        let shared = Shared::new(s.size, s.duration_ms, s.loudness_db, s.format.clone(), s.info, false);
-        stream::download(self.http(), s.url, s.user_agent, shared.clone(), Some(self.refresher(source, &t.id, s.format, None)), s.ranging).await;
+        let shared = Shared::new(
+            s.size,
+            s.duration_ms,
+            s.loudness_db,
+            s.format.clone(),
+            s.info,
+            false,
+        );
+        stream::download(
+            self.http(),
+            s.url,
+            s.user_agent,
+            shared.clone(),
+            Some(self.refresher(source, &t.id, s.format, None)),
+            s.ranging,
+        )
+        .await;
         if let Some(e) = shared.error() {
             anyhow::bail!("{e}");
         }
-        let audio = shared.bytes().ok_or_else(|| anyhow::anyhow!("the download stopped early"))?;
+        let audio = shared
+            .bytes()
+            .ok_or_else(|| anyhow::anyhow!("the download stopped early"))?;
         let cover = match model::pick(&t.thumbs, 120).map(|u| sized(u, 1200)) {
-            Some(url) => async { self.http().get(url).send().await?.error_for_status()?.bytes().await }.await.ok().map(|b| b.to_vec()),
+            Some(url) => async {
+                self.http()
+                    .get(url)
+                    .send()
+                    .await?
+                    .error_for_status()?
+                    .bytes()
+                    .await
+            }
+            .await
+            .ok()
+            .map(|b| b.to_vec()),
             None => None,
         };
         let (t, duration_ms, loudness) = (t.clone(), shared.duration_ms, shared.loudness_db);
-        tokio::task::spawn_blocking(move || crate::downloads::save(&t, &audio, duration_ms, loudness, cover, for_video)).await?
+        tokio::task::spawn_blocking(move || {
+            crate::downloads::save(&t, &audio, duration_ms, loudness, cover, for_video)
+        })
+        .await?
     }
 
     /// Find a stream URL, trying the fastest source that can play the song. `best`
@@ -1365,10 +2119,26 @@ impl Backend {
     /// the solver it needs. Playback without Premium takes Opus where there is one;
     /// downloads stay AAC, which saves as a tagged .m4a. `allow_hires`: try the listener's
     /// addon source first (playback only).
-    async fn resolve(&self, video_id: &str, best: bool, track: Option<&Track>, allow_hires: bool) -> anyhow::Result<(Source, ResolvedStream)> {
+    async fn resolve(
+        &self,
+        video_id: &str,
+        best: bool,
+        track: Option<&Track>,
+        allow_hires: bool,
+        fresh_quality: bool,
+    ) -> anyhow::Result<(Source, ResolvedStream)> {
         // The listener's addons answer for the songs they have; when they miss, YouTube plays.
         let reverted = self.reverted.lock().unwrap().contains(video_id);
-        let hires = if allow_hires && !reverted { self.hires.read().unwrap().clone() } else { Vec::new() };
+        let hires = if allow_hires && !reverted {
+            let sources = self.hires.read().unwrap();
+            if fresh_quality {
+                sources.iter().map(|c| Arc::new(c.fresh_lookup())).collect()
+            } else {
+                sources.clone()
+            }
+        } else {
+            Vec::new()
+        };
         if let Some(track) = track
             && !hires.is_empty()
         {
@@ -1380,8 +2150,13 @@ impl Backend {
                     }
                     return Ok((Source::HiRes, s));
                 }
-                Ok(None) => log::info!("{video_id}: no hi-res source has a copy ({:.1}s)", started.elapsed().as_secs_f32()),
-                Err(_) => log::info!("{video_id}: the hi-res sources gave no answer in {HIRES_WAIT:?}"),
+                Ok(None) => log::info!(
+                    "{video_id}: no playable hi-res stream resolved; see source results ({:.1}s)",
+                    started.elapsed().as_secs_f32()
+                ),
+                Err(_) => {
+                    log::info!("{video_id}: the hi-res sources gave no answer in {HIRES_WAIT:?}")
+                }
             }
         }
         let hq = best || self.hq.load(Ordering::Relaxed);
@@ -1406,26 +2181,48 @@ impl Backend {
             && let Some(session) = self.api.account()
             && self.is_premium(&session).await
         {
-            match self.resolve_from(Source::WebMusic, video_id, stream::Format::Aac, None).await {
+            match self
+                .resolve_from(Source::WebMusic, video_id, stream::Format::Aac, None)
+                .await
+            {
                 Ok(s) => return Ok((Source::WebMusic, s)),
                 // Not fatal: the usual 128 kbps stream still plays.
-                Err(e) => log::warn!("high quality stream failed for {video_id} ({e:#}); using standard quality"),
+                Err(e) => log::warn!(
+                    "high quality stream failed for {video_id} ({e:#}); using standard quality"
+                ),
             }
         }
-        let opus = if best { stream::Format::Aac } else { stream::Format::Opus };
-        match self.resolve_from(Source::VisionOs, video_id, opus, None).await {
+        let opus = if best {
+            stream::Format::Aac
+        } else {
+            stream::Format::Opus
+        };
+        match self
+            .resolve_from(Source::VisionOs, video_id, opus, None)
+            .await
+        {
             Ok(s) => Ok((Source::VisionOs, s)),
             // Age-restricted or Premium-only: only signed-in web players get it.
             Err(e) if needs_account(&e) => {
-                log::info!("{video_id} needs a signed-in player ({e:#})");
-                let session = self.api.account().ok_or_else(|| anyhow::anyhow!("sign in to play this song"))?;
+                log::info!("track needs a signed-in player");
+                let session = self
+                    .api
+                    .account()
+                    .ok_or_else(|| anyhow::anyhow!("sign in to play this song"))?;
                 if self.is_premium(&session).await {
-                    match self.resolve_from(Source::WebMusic, video_id, stream::Format::Aac, None).await {
+                    match self
+                        .resolve_from(Source::WebMusic, video_id, stream::Format::Aac, None)
+                        .await
+                    {
                         Ok(s) => return Ok((Source::WebMusic, s)),
-                        Err(e) => log::warn!("web music player failed ({e:#}); using yt-dlp"),
+                        Err(_) => log::warn!("web music player failed; using yt-dlp"),
                     }
                 }
-                Ok((Source::YtDlp, self.resolve_from(Source::YtDlp, video_id, stream::Format::Aac, None).await?))
+                Ok((
+                    Source::YtDlp,
+                    self.resolve_from(Source::YtDlp, video_id, stream::Format::Aac, None)
+                        .await?,
+                ))
             }
             Err(e) => Err(e),
         }
@@ -1433,37 +2230,90 @@ impl Backend {
 
     /// `format`: the container the caller needs (the visionOS player picks Opus or AAC
     /// from it). The hi-res source re-resolves by searching for `track` again.
-    async fn resolve_from(&self, source: Source, video_id: &str, format: stream::Format, track: Option<&Track>) -> anyhow::Result<ResolvedStream> {
-        let plain = |s: innertube::Stream, ua: &str| ResolvedStream {
-            url: s.url,
-            size: s.size,
-            duration_ms: s.duration_ms,
-            user_agent: ua.to_owned(),
-            loudness_db: s.loudness_db,
-            format: stream::Format::from_opus(s.opus),
-            info: None,
-            ranging: stream::Ranging::Query,
-            data: None,
+    async fn resolve_from(
+        &self,
+        source: Source,
+        video_id: &str,
+        format: stream::Format,
+        track: Option<&Track>,
+    ) -> anyhow::Result<ResolvedStream> {
+        let plain = |s: innertube::Stream, ua: &str| {
+            let info = hires::Info {
+                source: "YouTube Music".into(),
+                host: url::Url::parse(&s.url)
+                    .ok()
+                    .and_then(|u| u.host_str().map(str::to_owned))
+                    .unwrap_or_default(),
+                codec: if s.opus { "Opus" } else { "AAC" }.into(),
+                quality: String::new(),
+                bitrate_kbps: s.bitrate_kbps,
+                sample_rate: None, // Filled from the opened decoder, as for addons.
+                bit_depth: None,
+                channels: None,
+                atmos: false,
+                size: s.size,
+                duration_ms: s.duration_ms,
+            };
+            ResolvedStream {
+                url: s.url,
+                size: s.size,
+                duration_ms: s.duration_ms,
+                user_agent: ua.to_owned(),
+                loudness_db: s.loudness_db,
+                format: stream::Format::from_opus(s.opus),
+                info: Some(info),
+                ranging: stream::Ranging::Query,
+                data: None,
+            }
         };
         Ok(match source {
-            Source::VisionOs => plain(self.visionos_stream(video_id, format == stream::Format::Opus).await?, innertube::UA),
+            Source::VisionOs => plain(
+                self.visionos_stream(video_id, format == stream::Format::Opus)
+                    .await?,
+                innertube::UA,
+            ),
             Source::WebMusic => {
-                let session = self.api.account().ok_or_else(|| anyhow::anyhow!("signed out"))?;
-                plain(session.audio_stream(&self.http(), &self.jsc, video_id).await?, webmusic::UA)
+                let session = self
+                    .api
+                    .account()
+                    .ok_or_else(|| anyhow::anyhow!("signed out"))?;
+                plain(
+                    session
+                        .audio_stream(&self.http(), &self.jsc, video_id)
+                        .await?,
+                    webmusic::UA,
+                )
             }
             Source::YtDlp => {
-                let session = self.api.account().ok_or_else(|| anyhow::anyhow!("sign in to play this song"))?;
-                let s = ytdlp::resolve(&self.http(), &self.data_dir, &session.cookie, video_id).await?;
+                let session = self
+                    .api
+                    .account()
+                    .ok_or_else(|| anyhow::anyhow!("sign in to play this song"))?;
+                let s =
+                    ytdlp::resolve(&self.http(), &self.data_dir, &session.cookie, video_id).await?;
                 // Cookies Google replaced while yt-dlp used the session.
-                self.api.keep(&session, s.replaced.iter().map(String::as_str));
+                self.api
+                    .keep(&session, s.replaced.iter().map(String::as_str));
                 // yt-dlp's JSON doesn't carry YouTube's loudness figure.
-                ResolvedStream { url: s.url, size: s.size, duration_ms: s.duration_ms, user_agent: s.user_agent, loudness_db: None, format: stream::Format::Aac, info: None, ranging: stream::Ranging::Query, data: None }
+                ResolvedStream {
+                    url: s.url,
+                    size: s.size,
+                    duration_ms: s.duration_ms,
+                    user_agent: s.user_agent,
+                    loudness_db: None,
+                    format: stream::Format::Aac,
+                    info: None,
+                    ranging: stream::Ranging::Query,
+                    data: None,
+                }
             }
             Source::HiRes => {
                 let track = track.ok_or_else(|| anyhow::anyhow!("no song to look up"))?;
                 let sources = self.hires.read().unwrap().clone();
                 anyhow::ensure!(!sources.is_empty(), "no hi-res source is set");
-                self.from_hires(&sources, track).await.ok_or_else(|| anyhow::anyhow!("no hi-res source has a copy"))?
+                self.from_hires(&sources, track).await.ok_or_else(|| {
+                    anyhow::anyhow!("no playable hi-res stream resolved; see source results")
+                })?
             }
         })
     }
@@ -1471,7 +2321,11 @@ impl Backend {
     /// The first of the listener's addons that holds `track`. Every source is asked at
     /// once, so the fastest copy wins and a slow one doesn't hold the others up. `None`:
     /// none of them has it, which is a miss rather than a fault.
-    async fn from_hires(&self, sources: &[Arc<hires::Client>], track: &Track) -> Option<ResolvedStream> {
+    async fn from_hires(
+        &self,
+        sources: &[Arc<hires::Client>],
+        track: &Track,
+    ) -> Option<ResolvedStream> {
         let atmos = self.atmos.load(Ordering::Relaxed);
         let mut tasks = tokio::task::JoinSet::new();
         for client in sources {
@@ -1496,9 +2350,9 @@ impl Backend {
                         data: found.data,
                     });
                 }
-                Ok((client, Ok(None))) => log::info!("hi-res {}: no copy of \"{}\"", client.host(), track.title),
-                Ok((client, Err(e))) => log::info!("hi-res {}: {e:#}", client.host()),
-                Err(e) => log::info!("hi-res: a lookup stopped: {e}"),
+                Ok((client, Ok(None))) => log::info!("hi-res {}: no eligible match", client.host()),
+                Ok((client, Err(_))) => log::info!("hi-res {}: lookup failed", client.host()),
+                Err(_) => log::info!("hi-res: a lookup task stopped"),
             }
         }
         None
@@ -1510,7 +2364,9 @@ impl Backend {
     pub fn warm_signed_in(&self) {
         let this = self.clone();
         self.rt.spawn(async move {
-            let Some(session) = this.api.account() else { return };
+            let Some(session) = this.api.account() else {
+                return;
+            };
             if this.is_premium(&session).await
                 && let Err(e) = this.jsc.warm(&this.http()).await
             {
@@ -1522,7 +2378,9 @@ impl Backend {
     /// The Premium check has answered, and the account doesn't have it. Doesn't ask or
     /// wait: while a check is running, it's not known yet.
     fn known_not_premium(&self) -> bool {
-        self.premium.try_lock().is_ok_and(|p| matches!(*p, Ok(false)))
+        self.premium
+            .try_lock()
+            .is_ok_and(|p| matches!(*p, Ok(false)))
     }
 
     /// Premium accounts can stream signed-in web player URLs without a PO token.
@@ -1548,7 +2406,11 @@ impl Backend {
         }
     }
 
-    async fn visionos_stream(&self, video_id: &str, opus: bool) -> anyhow::Result<innertube::Stream> {
+    async fn visionos_stream(
+        &self,
+        video_id: &str,
+        opus: bool,
+    ) -> anyhow::Result<innertube::Stream> {
         let vd = self.api.visitor_data(false).await?;
         match innertube::audio_stream(&self.http(), video_id, &vd, opus).await {
             Ok(s) => Ok(s),
@@ -1578,7 +2440,13 @@ impl Backend {
     }
 
     pub fn set_high_quality(&self, on: bool) {
-        self.hq.store(on, Ordering::Relaxed);
+        let mut slot = self.prefetched.lock().unwrap();
+        if self.hq.swap(on, Ordering::Relaxed) != on {
+            self.hq_revision.fetch_add(1, Ordering::Relaxed);
+            if let Some((_, old)) = slot.take() {
+                old.cancel();
+            }
+        }
     }
 
     /// Prefer a Dolby Atmos rendition from the hi-res sources when they offer one.
@@ -1596,18 +2464,18 @@ impl Backend {
         self.reverted.lock().unwrap().remove(video_id);
     }
 
-    /// Point the hi-res sources at the links in `links`, one per line (empty: none). The
-    /// links themselves aren't logged: they can carry a token.
-    pub fn set_hires_source(&self, links: &str) {
+    /// Configure enabled addon URLs and their requested manifest qualities.
+    /// Links themselves aren't logged: they can carry a token.
+    pub fn set_hires_source(&self, links: &[(String, Option<String>)]) {
         let mut clients: Vec<Arc<hires::Client>> = Vec::new();
         let mut seen = std::collections::HashSet::new();
         let mut rejected = 0;
-        for line in links.lines() {
-            let line = line.trim();
+        for (link, quality) in links {
+            let line = link.trim();
             if line.is_empty() || !seen.insert(line.to_owned()) {
                 continue;
             }
-            match hires::Client::new(line) {
+            match hires::Client::with_quality(line, quality.clone()) {
                 Some(client) => clients.push(Arc::new(client)),
                 None => rejected += 1,
             }
@@ -1622,7 +2490,13 @@ impl Backend {
         if rejected > 0 && !clients.is_empty() {
             log::warn!("hi-res sources: {rejected} entry(s) aren't http(s) links and were skipped");
         }
+        // Reuse the Build 4 prefetch revision guard. Already playing audio is untouched.
+        let mut slot = self.prefetched.lock().unwrap();
         *self.hires.write().unwrap() = clients;
+        self.hq_revision.fetch_add(1, Ordering::Relaxed);
+        if let Some((_, old)) = slot.take() {
+            old.cancel();
+        }
     }
 
     /// Like or unlike a selection, one at a time, then check Liked Music and try again
@@ -1631,12 +2505,21 @@ impl Backend {
     async fn like_many(&self, ids: Vec<String>, like: bool) -> anyhow::Result<Resp> {
         let total = ids.len();
         let (done, failed) = like_many(&self.api, ids, like, |taken, n| {
-            let _ = self.tx.send(Resp::LikeProgress { taken: taken.into_iter().map(str::to_owned).collect(), done: n, total, like });
+            let _ = self.tx.send(Resp::LikeProgress {
+                taken: taken.into_iter().map(str::to_owned).collect(),
+                done: n,
+                total,
+                like,
+            });
             self.wake();
         })
         .await;
         // Even when all were refused: the app stops waiting on them and shows them as they are.
-        Ok(Resp::LikedMany { video_ids: done, failed, like })
+        Ok(Resp::LikedMany {
+            video_ids: done,
+            failed,
+            like,
+        })
     }
 
     /// Send a playlist's first page right away, then each next page as it arrives
@@ -1644,7 +2527,11 @@ impl Backend {
     async fn stream_playlist(&self, id: String, load: u64, me: bool) -> anyhow::Result<Resp> {
         let (c, mut token, limit) = ytm::playlist_start(&self.api, &id, me, None).await?;
         let mut have = c.tracks.len();
-        let mut resp = Resp::Collection { load, c, more: token.is_some() && have < limit };
+        let mut resp = Resp::Collection {
+            load,
+            c,
+            more: token.is_some() && have < limit,
+        };
         while let Some(t) = token.take().filter(|_| have < limit) {
             let _ = self.tx.send(resp);
             self.wake();
@@ -1654,7 +2541,13 @@ impl Backend {
             set_ids.truncate(limit - have);
             have += tracks.len();
             token = next.filter(|_| !tracks.is_empty());
-            resp = Resp::CollectionMore { id: id.clone(), load, more: token.is_some() && have < limit, tracks, set_ids };
+            resp = Resp::CollectionMore {
+                id: id.clone(),
+                load,
+                more: token.is_some() && have < limit,
+                tracks,
+                set_ids,
+            };
         }
         Ok(resp)
     }
@@ -1702,16 +2595,31 @@ fn needs_account(e: &anyhow::Error) -> bool {
 }
 
 /// Keep the signed-in release feed's order, using US charts and the user's home artists.
-fn popular_new_albums(albums: &[Card], ranked_artists: &[String], preferred_artists: &[String]) -> Vec<Card> {
-    let chart_ids: std::collections::HashSet<&str> = ranked_artists.iter().chain(preferred_artists).map(String::as_str).collect();
+fn popular_new_albums(
+    albums: &[Card],
+    ranked_artists: &[String],
+    preferred_artists: &[String],
+) -> Vec<Card> {
+    let chart_ids: std::collections::HashSet<&str> = ranked_artists
+        .iter()
+        .chain(preferred_artists)
+        .map(String::as_str)
+        .collect();
     let mut seen = std::collections::HashSet::new();
     albums
         .iter()
-        .filter(|album| album.links.iter().any(|a| a.id.as_deref().is_some_and(|id| chart_ids.contains(id))))
-        .filter(|album| seen.insert(match &album.target {
-            Target::Album(id) => id.as_str(),
-            _ => album.title.as_str(),
-        }))
+        .filter(|album| {
+            album
+                .links
+                .iter()
+                .any(|a| a.id.as_deref().is_some_and(|id| chart_ids.contains(id)))
+        })
+        .filter(|album| {
+            seen.insert(match &album.target {
+                Target::Album(id) => id.as_str(),
+                _ => album.title.as_str(),
+            })
+        })
         .take(16)
         .cloned()
         .collect()
@@ -1719,7 +2627,11 @@ fn popular_new_albums(albums: &[Card], ranked_artists: &[String], preferred_arti
 
 /// "Episodes for later" is listed even when empty; hide it then.
 fn saved_playlist_visible(card: &Card) -> bool {
-    card.target != Target::Playlist("SE".into()) || card.subtitle.split_whitespace().any(|w| w.parse::<u64>().is_ok_and(|n| n > 0))
+    card.target != Target::Playlist("SE".into())
+        || card
+            .subtitle
+            .split_whitespace()
+            .any(|w| w.parse::<u64>().is_ok_and(|n| n > 0))
 }
 
 pub fn compact(n: u64) -> String {
@@ -1730,7 +2642,11 @@ pub fn compact(n: u64) -> String {
         _ => (n as f64 / 1e9, "B"),
     };
     // "6M", not "6.0M"; three significant figures and up need no decimal.
-    let s = if v >= 100.0 { format!("{v:.0}") } else { format!("{v:.1}") };
+    let s = if v >= 100.0 {
+        format!("{v:.0}")
+    } else {
+        format!("{v:.1}")
+    };
     format!("{}{unit}", s.strip_suffix(".0").unwrap_or(&s))
 }
 
@@ -1750,24 +2666,236 @@ mod explore_tests {
             thumbs: vec![],
             target,
             round: false,
-            links: artist_id.map(|id| model::Link { name: "Artist".into(), id: Some(id.into()) }).into_iter().collect(),
+            links: artist_id
+                .map(|id| model::Link {
+                    name: "Artist".into(),
+                    id: Some(id.into()),
+                })
+                .into_iter()
+                .collect(),
         }
     }
 
     #[test]
     fn new_releases_only_include_charting_artists_and_deduplicate() {
-        let album = |id: &str, artist_id: &str| card(id, Target::Album(id.into()), Some(artist_id), "Album");
-        let albums = vec![album("obscure", "other"), album("favorite-release", "favorite"), album("first-release", "popular"), album("second-release", "popular"), album("first-release", "popular")];
-        let found = popular_new_albums(&albums, &["popular".into(), "popular".into()], &["favorite".into()]);
-        assert_eq!(found.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["favorite-release", "first-release", "second-release"]);
+        let album = |id: &str, artist_id: &str| {
+            card(id, Target::Album(id.into()), Some(artist_id), "Album")
+        };
+        let albums = vec![
+            album("obscure", "other"),
+            album("favorite-release", "favorite"),
+            album("first-release", "popular"),
+            album("second-release", "popular"),
+            album("first-release", "popular"),
+        ];
+        let found = popular_new_albums(
+            &albums,
+            &["popular".into(), "popular".into()],
+            &["favorite".into()],
+        );
+        assert_eq!(
+            found.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(),
+            ["favorite-release", "first-release", "second-release"]
+        );
     }
 
     #[test]
     fn empty_episodes_for_later_is_hidden() {
-        let item = |id: &str, subtitle: &str| card("Episodes for later", Target::Playlist(id.into()), None, subtitle);
+        let item = |id: &str, subtitle: &str| {
+            card(
+                "Episodes for later",
+                Target::Playlist(id.into()),
+                None,
+                subtitle,
+            )
+        };
         assert!(!saved_playlist_visible(&item("SE", "Auto playlist")));
-        assert!(!saved_playlist_visible(&item("SE", "Auto playlist • 0 episodes")));
-        assert!(saved_playlist_visible(&item("SE", "Auto playlist • 2 episodes")));
+        assert!(!saved_playlist_visible(&item(
+            "SE",
+            "Auto playlist • 0 episodes"
+        )));
+        assert!(saved_playlist_visible(&item(
+            "SE",
+            "Auto playlist • 2 episodes"
+        )));
         assert!(saved_playlist_visible(&item("PLcustom", "Playlist")));
+    }
+}
+
+type LikedCacheScope = (String, Option<String>);
+
+#[derive(serde::Serialize)]
+struct LikedCacheWrite<'a> {
+    version: u32,
+    scope: &'a LikedCacheScope,
+    synced_at: u64,
+    collection: &'a Collection,
+}
+
+#[derive(serde::Deserialize)]
+struct LikedCacheRead {
+    version: u32,
+    scope: LikedCacheScope,
+    synced_at: u64,
+    collection: Collection,
+}
+
+fn liked_cache_scope_matches(expected: &LikedCacheScope, stored: &LikedCacheScope) -> bool {
+    !expected.0.is_empty() && expected == stored
+}
+
+impl Backend {
+    fn liked_cache_scope(&self) -> Option<LikedCacheScope> {
+        self.api
+            .account()
+            .map(|s| s.library_cache_scope())
+            .filter(|s| !s.0.is_empty())
+    }
+
+    fn liked_cache_path(&self) -> PathBuf {
+        self.data_dir.join("liked-music-cache-v1.json")
+    }
+
+    pub fn read_liked_cache(&self) -> Option<Collection> {
+        let scope = self.liked_cache_scope()?;
+
+        let bytes = std::fs::read(self.liked_cache_path()).ok()?;
+
+        let cache: LikedCacheRead = serde_json::from_slice(&bytes).ok()?;
+
+        if cache.version != 1
+            || !liked_cache_scope_matches(&scope, &cache.scope)
+            || cache.collection.id != "LM"
+            || cache.collection.tracks.len() != cache.collection.set_ids.len()
+        {
+            return None;
+        }
+
+        log::info!(
+            "liked cache: restored {} songs, saved at {}",
+            cache.collection.tracks.len(),
+            cache.synced_at,
+        );
+
+        Some(cache.collection)
+    }
+
+    fn write_liked_cache(
+        &self,
+        scope: &LikedCacheScope,
+        collection: &Collection,
+        load: u64,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(collection.id == "LM", "Not a liked-song collection");
+
+        anyhow::ensure!(
+            self.liked_cache_scope().as_ref() == Some(scope),
+            "Account changed before cache write"
+        );
+
+        let synced_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+
+        let bytes = serde_json::to_vec(&LikedCacheWrite {
+            version: 1,
+            scope,
+            synced_at,
+            collection,
+        })?;
+
+        std::fs::create_dir_all(&self.data_dir)?;
+
+        let path = self.liked_cache_path();
+
+        let temporary = self
+            .data_dir
+            .join(format!("liked-cache-{}-{load}.tmp", std::process::id(),));
+
+        let result = (|| -> anyhow::Result<()> {
+            use std::io::Write;
+
+            let mut file = std::fs::File::create(&temporary)?;
+
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+
+            drop(file);
+
+            anyhow::ensure!(
+                self.liked_cache_scope().as_ref() == Some(scope),
+                "Account changed during cache write"
+            );
+
+            // Replace only after the new snapshot
+            // has been written successfully.
+            std::fs::rename(&temporary, &path)?;
+
+            Ok(())
+        })();
+
+        if result.is_err() {
+            let _ = std::fs::remove_file(&temporary);
+        } else {
+            log::info!("liked cache: saved {} songs", collection.tracks.len(),);
+        }
+
+        result
+    }
+}
+
+#[cfg(test)]
+mod commandztain_build7_cache_tests {
+    use super::*;
+
+    #[test]
+    fn same_sign_in_can_restore_cache() {
+        let scope = ("session-a".to_owned(), None);
+
+        assert!(liked_cache_scope_matches(&scope, &scope,));
+    }
+
+    #[test]
+    fn another_sign_in_cannot_restore_cache() {
+        let a = ("session-a".to_owned(), None);
+        let b = ("session-b".to_owned(), None);
+
+        assert!(!liked_cache_scope_matches(&a, &b));
+    }
+
+    #[test]
+    fn different_channels_are_isolated() {
+        let a = ("session-a".to_owned(), None);
+
+        let b = ("session-a".to_owned(), Some("channel-b".to_owned()));
+
+        assert!(!liked_cache_scope_matches(&a, &b));
+    }
+
+    #[test]
+    fn empty_identity_is_rejected() {
+        let scope = (String::new(), None);
+
+        assert!(!liked_cache_scope_matches(&scope, &scope,));
+    }
+}
+
+impl Backend {
+    pub fn liked_cache_saved_at(&self) -> Option<u64> {
+        let scope = self.liked_cache_scope()?;
+
+        let bytes = std::fs::read(self.liked_cache_path()).ok()?;
+
+        let cache: LikedCacheRead = serde_json::from_slice(&bytes).ok()?;
+
+        if cache.version != 1
+            || cache.collection.id != "LM"
+            || !liked_cache_scope_matches(&scope, &cache.scope)
+        {
+            return None;
+        }
+
+        Some(cache.synced_at)
     }
 }

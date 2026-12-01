@@ -40,7 +40,7 @@ window.addEventListener('message', function (e) {
 pub fn obtain(profile_dir: PathBuf) -> anyhow::Result<String> {
     let exe = std::env::current_exe()?;
     let mut cmd = std::process::Command::new(exe);
-    crate::proxy::pass_to(&mut cmd);
+    crate::proxy::pass_to(&mut cmd, crate::proxy::RelayPurpose::Turnstile)?;
     let out = cmd
         .arg(FLAG)
         .arg(&profile_dir)
@@ -91,7 +91,8 @@ fn run(profile_dir: PathBuf) -> anyhow::Result<String> {
         .build_in(&window)?;
 
     let started = Instant::now();
-    let mut result: anyhow::Result<String> = Err(anyhow::anyhow!("closed before verification finished"));
+    let mut result: anyhow::Result<String> =
+        Err(anyhow::anyhow!("closed before verification finished"));
     event_loop.run_return(|event, _, flow| {
         *flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(500));
         match event {
@@ -132,7 +133,10 @@ fn run(profile_dir: PathBuf) -> anyhow::Result<String> {
                     window.set_focus();
                 }
             }
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => *flow = ControlFlow::Exit,
             _ => {}
         }
     });

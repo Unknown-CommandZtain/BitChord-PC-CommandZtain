@@ -6,6 +6,7 @@
 mod account;
 mod actions;
 mod collections;
+mod commandztain;
 mod dev;
 mod dialogs;
 mod glyphs;
@@ -17,12 +18,19 @@ mod lyric_prefs;
 mod mini;
 mod notes;
 mod nowplaying;
+mod np_extras;
 mod pages;
+mod party_bridge;
 mod playback;
 mod queue;
+mod replay;
 mod responses;
 mod shell;
 mod titlebar;
+#[cfg(windows)]
+mod video_panel;
+#[cfg(windows)]
+mod video_pip;
 pub use titlebar::{custom as custom_titlebar, set_hwnd as set_titlebar_hwnd};
 mod transfer;
 mod widgets;
@@ -43,10 +51,10 @@ use crate::media::Media;
 use crate::model::{Card, Chip, Shelf, Target, Track};
 use crate::shader::Background;
 use crate::theme;
-use lists::{LIKED_MUSIC, Lists};
-use queue::Queue;
 use dev::{dev_pace, dev_screenshot, dev_var};
 use dialogs::text_field;
+use lists::{LIKED_MUSIC, Lists};
+use queue::Queue;
 pub use queue::Repeat;
 
 /// Animated sleeves are off until the decoder is fixed: the surfacing call sites stay
@@ -57,6 +65,8 @@ const MOTION_COVERS: bool = false;
 pub enum Page {
     Home,
     New,
+    Videos,
+    Radio,
     Library(LibTab),
     Search(String),
     Downloads,
@@ -68,6 +78,8 @@ pub enum Page {
     Transfer,
     /// Listen together.
     Jam,
+    /// Local listening statistics.
+    Replay,
 }
 
 #[derive(Clone, Copy, PartialEq, Hash, Debug)]
@@ -111,6 +123,8 @@ pub enum Action {
     /// Rows (indices into the open playlist) to take out of it.
     RemoveFromPlaylist(Vec<usize>),
     Download(Track),
+    #[cfg(windows)]
+    DeleteDownload(Track),
     NewPlaylist(Vec<Track>),
     EditPlaylist,
     /// The open playlist's collaboration settings.
@@ -123,8 +137,6 @@ pub enum Action {
     Mini(bool),
     /// Play/pause what's already loaded (a card's button on the playing item).
     TogglePlay,
-    /// Send lossless tracks straight to the DAC in WASAPI exclusive mode.
-    BitPerfect(bool),
     /// Drop the hi-res stream and replay the current song from YouTube at the same spot.
     RevertQuality,
     /// Clear a quality revert and replay, asking hi-res sources again.
@@ -135,12 +147,28 @@ pub enum Action {
 
 enum Dialog {
     PickPlaylist(Vec<Track>),
-    NewPlaylist { title: String, tracks: Vec<Track> },
-    EditPlaylist { id: String, title: String, description: String, privacy: Option<String> },
-    ConfirmDelete { id: String, title: String },
+    NewPlaylist {
+        title: String,
+        tracks: Vec<Track>,
+    },
+    EditPlaylist {
+        id: String,
+        title: String,
+        description: String,
+        privacy: Option<String>,
+    },
+    ConfirmDelete {
+        id: String,
+        title: String,
+    },
     /// `info` until it loads; `busy` while a change is on its way; `confirm_off` asks
     /// before turning collaboration off (that removes the collaborators).
-    Collaborate { id: String, info: Option<crate::ytm::Collaboration>, busy: bool, confirm_off: bool },
+    Collaborate {
+        id: String,
+        info: Option<crate::ytm::Collaboration>,
+        busy: bool,
+        confirm_off: bool,
+    },
 }
 
 /// Songs picked in a list for a batch action: Ctrl-click toggles one, Shift-click a range,
@@ -167,13 +195,20 @@ impl Selection {
 
     /// Start select mode on `page` with nothing picked yet.
     pub fn start(&mut self, page: &Page) {
-        *self = Self { page: Some(page.clone()), active: true, ..Self::default() };
+        *self = Self {
+            page: Some(page.clone()),
+            active: true,
+            ..Self::default()
+        };
     }
 
     /// Toggle row `i`, or with `range` pick every row from the last one toggled to it.
     pub fn pick(&mut self, page: &Page, i: usize, range: bool) {
         if self.page.as_ref() != Some(page) {
-            *self = Self { page: Some(page.clone()), ..Self::default() };
+            *self = Self {
+                page: Some(page.clone()),
+                ..Self::default()
+            };
         }
         match self.anchor.filter(|_| range) {
             Some(a) => self.rows.extend(a.min(i)..=a.max(i)),
@@ -234,7 +269,12 @@ pub struct MotionView {
 
 impl MotionView {
     fn new(motion: std::sync::Arc<crate::motion::Motion>, width: u32) -> Self {
-        Self { motion, tex: None, seen: 0, width }
+        Self {
+            motion,
+            tex: None,
+            seen: 0,
+            width,
+        }
     }
 
     /// The newest frame as a texture, once one has been decoded.
@@ -246,7 +286,10 @@ impl MotionView {
             let image = egui::ColorImage::from_rgba_unmultiplied([frame.w, frame.h], &frame.rgba);
             match &mut self.tex {
                 Some(tex) => tex.set(image, egui::TextureOptions::LINEAR),
-                None => self.tex = Some(ctx.load_texture("apple-motion", image, egui::TextureOptions::LINEAR)),
+                None => {
+                    self.tex =
+                        Some(ctx.load_texture("apple-motion", image, egui::TextureOptions::LINEAR))
+                }
             }
         }
         self.tex.as_ref()
@@ -261,24 +304,40 @@ impl Drop for MotionView {
 }
 
 pub struct App {
+    nerd_stats_open: bool,
+    #[cfg(windows)]
+    video_panel: video_panel::Panel,
+    #[cfg(windows)]
+    video_draft: String,
+    video_query: String,
+    video_results: Vec<Track>,
+    video_pending_query: Option<String>,
+    video_results_query: Option<String>,
+    video_search_error: Option<String>,
+    video_active: bool,
+    #[cfg(windows)]
+    video_art_key: Option<String>,
+    #[cfg(windows)]
+    video_media_key: Option<String>,
+    video_browse_started: bool,
+    video_browse_mode: bool,
+    video_browse_topic: usize,
+    #[cfg(windows)]
+    video_fullscreen: bool,
+    video_queue: Vec<Track>,
+    video_queue_pos: Option<usize>,
+    video_shuffle: bool,
+    video_autoplay: bool,
+    discord_quality: bool,
+    discord_card: crate::discord::CardOptions,
     backend: Backend,
     audio: AudioHandle,
     ch: Channels,
     media: Option<Media>,
     discord: Option<crate::discord::Discord>,
-    pub discord_enabled: bool,
-    pub discord_use_details: bool,
-    pub discord_show_audio_quality: bool,
-    pub discord_advanced_mode: bool,
-    pub discord_activity_type: crate::discord::ActivityTypeChoice,
-    pub discord_activity_name: String,
-    pub discord_button1_visible: bool,
-    pub discord_button1_text: String,
-    pub discord_button2_visible: bool,
-    pub discord_button2_text: String,
+    discord_enabled: bool,
     /// Last state sent to Discord, to send only real changes.
     discord_sent: Option<crate::discord::Presence>,
-    discord_sent_config: Option<crate::discord::Config>,
     /// The Last.fm account scrobbles go to; a sign-in in progress and its outcome.
     lastfm_user: Option<String>,
     lastfm_busy: Arc<AtomicBool>,
@@ -359,6 +418,11 @@ pub struct App {
     /// Last launch's playlists, shown in the sidebar until the library arrives.
     sidebar_cache: Option<Vec<Card>>,
 
+    liked_cache_restored: bool,
+    liked_cache_saved_at: Option<u64>,
+    replay: replay::Replay,
+    liked_refresh_due: std::time::Instant,
+
     // playback
     queue: Queue,
     generation: u64,
@@ -373,8 +437,7 @@ pub struct App {
     normalize: bool,
     log_volume: bool,
     high_quality: bool,
-    /// Send lossless tracks straight to the selected DAC in WASAPI exclusive mode.
-    bit_perfect: bool,
+    screen_off_playback: bool,
     /// Play an official music video as its song version when one is found.
     play_songs: bool,
     /// The song version playing in place of the current music video.
@@ -412,6 +475,17 @@ pub struct App {
     signature_waiting: std::collections::HashSet<String>,
     /// Settings › Playback: the listener's hi-res addon links, in the order given.
     hires_sources: Vec<String>,
+    /// Parallel enable flags; legacy sources default to enabled.
+    hires_enabled: Vec<bool>,
+    /// One optional manifest quality per saved source; None preserves legacy Auto.
+    hires_qualities: Vec<Option<crate::hires::QualityOption>>,
+    hires_quality_draft: Option<crate::hires::QualityOption>,
+    hires_quality_options: Option<
+        std::sync::Arc<std::sync::Mutex<Option<Result<Vec<crate::hires::QualityOption>, String>>>>,
+    >,
+    hires_editing: Option<usize>,
+    hires_test: Option<std::sync::Arc<std::sync::Mutex<Option<Result<String, String>>>>>,
+    hires_confirm_remove: bool,
     /// The "+ Add a source" row is open.
     hires_adding: bool,
     /// What's typed in that row, before it's added.
@@ -420,13 +494,9 @@ pub struct App {
     hires_focus: bool,
     /// Ask the addons for Dolby Atmos renditions.
     prefer_atmos: bool,
-    /// What the playing stream is (codec, rate, depth, size), when a hi-res source
-    /// supplied it, with the generation it belongs to.
+    /// What the playing stream is (codec, rate, depth, size), when its source
+    /// supplied metadata, with the generation it belongs to.
     audio_info: Option<(u64, crate::hires::Info)>,
-    /// Stats for nerds: the playing stream's codec, rate and bitrate on the cover.
-    show_nerd_stats: bool,
-    /// What the decoder is being fed, whatever the source, with its generation.
-    stream_stats: Option<(u64, crate::stream::Stats)>,
     accent: Color32,
     /// Selected theme preset (see `preset.rs`).
     theme_id: String,
@@ -436,6 +506,19 @@ pub struct App {
     appearance: theme::Appearance,
     anim_bg: bool,
     reactive_bg: bool,
+    live_blur: bool,
+    frosted_glass: bool,
+
+    liquid_glass: bool,
+    liquid_glass_advanced: bool,
+    advanced_glass: crate::shader::AdvancedGlass,
+    compact_controls: bool,
+
+    // COMMANDZTAIN_V251_BUILD1_PILL_SIZE
+    player_pill_size: u8,
+    efficiency_visuals: bool,
+    canvas_visuals: bool,
+    canvas_reduce_motion: bool,
     /// Skip the parts of music videos SponsorBlock marks as not music.
     sponsorblock: bool,
     /// Crossfade between songs, and over how many seconds.
@@ -443,6 +526,9 @@ pub struct App {
     /// DJ-style handoff: the next song eases in under the last one (see `audio::Ramp`).
     automix: bool,
     crossfade_secs: u32,
+    /// Now Playing's song-specific effects, not persisted globally.
+    playback_speed: f32,
+    playback_pitch: i32,
     /// The next song starts because this one is ending: crossfade into it.
     handoff: bool,
     /// The handoff just begun, for the play that starts the next song to pick up.
@@ -472,7 +558,17 @@ pub struct App {
     // now playing
     np_open: bool,
     np_tab: NpTab,
+    /// Persistent Now Playing waveform display preference.
+    wave_mode: nowplaying::WaveMode,
+    np_wave_controls: bool,
+    np_classic_layout: bool,
+    np_immersive_blend: bool,
+
+    // COMMANDZTAIN_LG32B_MINIMAL_PLAYER
+    np_minimal_card: bool,
+    themed_titlebar: bool,
     queue_open: bool,
+    queue_edit_view: shell::CmdQueueView,
     fullscreen: bool,
     /// The mini player: the window shrunk to a strip.
     mini: mini::Mini,
@@ -497,6 +593,9 @@ pub struct App {
     xfer: transfer::Setup,
     /// Listen together: the room we're in, if any.
     jam: jam::Session,
+
+    // COMMANDZTAIN_LG34B1_PARTY_BRIDGE
+    party_bridge: party_bridge::Bridge,
     signing_in: Arc<AtomicBool>,
     toast: Option<(String, f64)>,
 
@@ -580,22 +679,30 @@ impl App {
         media: Option<Media>,
         bg: Option<Background>,
         storage: Option<&dyn eframe::Storage>,
+        video_hwnd: Option<isize>,
+        video_ctx: egui::Context,
     ) -> Self {
-        let get = |k: &str| storage.and_then(|s| s.get_string(k));
+        #[cfg(not(windows))]
+        let _ = (video_hwnd, video_ctx);
+        let imported = replay::read_pending_backup(backend.data_dir());
+
+        let get = |k: &str| {
+            imported
+                .as_ref()
+                .and_then(|backup| backup.values.get(k).cloned())
+                .or_else(|| storage.and_then(|s| s.get_string(k)))
+        };
         // Dev hook: YTM_FONT=<font name> tries a font without saving it.
-        theme::set_font_choice(&dev_var("YTM_FONT").map(str::to_owned).or_else(|| get("font")).unwrap_or_default());
+        theme::set_font_choice(
+            &dev_var("YTM_FONT")
+                .map(str::to_owned)
+                .or_else(|| get("font"))
+                .unwrap_or_default(),
+        );
         let discord_enabled = get("discord_enabled").is_none_or(|v| v == "1");
-        let discord_use_details = get("discord_use_details").is_some_and(|v| v == "1");
-        let discord_show_audio_quality = get("discord_show_audio_quality").is_none_or(|v| v == "1");
-        let discord_advanced_mode = get("discord_advanced_mode").is_some_and(|v| v == "1");
-        let discord_activity_type = crate::discord::ActivityTypeChoice::from_key(&get("discord_activity_type").unwrap_or_else(|| "listening".to_owned()));
-        let discord_activity_name = get("discord_activity_name").unwrap_or_default();
-        let discord_button1_visible = get("discord_button1_visible").is_none_or(|v| v == "1");
-        let discord_button1_text = get("discord_button1_text").unwrap_or_else(|| "Listen on YouTube Music".to_owned());
-        let discord_button2_visible = get("discord_button2_visible").is_none_or(|v| v == "1");
-        let discord_button2_text = get("discord_button2_text").unwrap_or_else(|| "BitChord".to_owned());
         let app_icon = crate::appicon::load(backend.data_dir());
-        let wgpu_renderer = crate::renderer::load(backend.data_dir()) == crate::renderer::Renderer::Wgpu;
+        let wgpu_renderer =
+            crate::renderer::load(backend.data_dir()) == crate::renderer::Renderer::Wgpu;
         // Updates reinstall the shortcuts with the classic icon: always put ours back,
         // and keep the Start menu link pointing at this exe.
         crate::appicon::sync_shortcuts(app_icon, backend.data_dir());
@@ -606,8 +713,32 @@ impl App {
         backend.set_high_quality(get("high_quality").is_none_or(|v| v == "1"));
         // Before any request: a song started at launch must see the hi-res source too.
         let hires_source = get("hires_source").unwrap_or_default();
-        let hires_sources: Vec<String> = hires_source.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect();
-        backend.set_hires_source(&hires_sources.join("\n"));
+        let hires_sources: Vec<String> = hires_source
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let saved_enabled: Vec<bool> = get("hires_enabled")
+            .unwrap_or_default()
+            .lines()
+            .map(|value| value.trim() != "0")
+            .collect();
+        let hires_enabled: Vec<bool> = (0..hires_sources.len())
+            .map(|i| saved_enabled.get(i).copied().unwrap_or(true))
+            .collect();
+        let mut hires_qualities: Vec<Option<crate::hires::QualityOption>> = get("hires_qualities")
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default();
+        hires_qualities.resize(hires_sources.len(), None);
+        let active_sources: Vec<_> = hires_sources
+            .iter()
+            .zip(&hires_enabled)
+            .zip(&hires_qualities)
+            .filter(|((_, enabled), _)| **enabled)
+            .map(|((url, _), quality)| (url.clone(), quality.as_ref().map(|q| q.value.clone())))
+            .collect();
+        backend.set_hires_source(&active_sources);
         let prefer_atmos = get("prefer_atmos").is_some_and(|v| v == "1");
         backend.set_prefer_atmos(prefer_atmos);
         backend.request(Req::Home(None));
@@ -620,24 +751,58 @@ impl App {
             let b = backend.clone();
             crate::transfer::Transfer::new(backend.data_dir(), Arc::new(move || b.wake()))
         };
+        let replay = replay::Replay::load(backend.data_dir());
+
         let mut app = Self {
+            replay,
             backend,
             audio,
             ch,
             media,
-            discord: discord_enabled.then(crate::discord::Discord::spawn).flatten(),
+            discord: discord_enabled
+                .then(crate::discord::Discord::spawn)
+                .flatten(),
             discord_enabled,
-            discord_use_details,
-            discord_show_audio_quality,
-            discord_advanced_mode,
-            discord_activity_type,
-            discord_activity_name,
-            discord_button1_visible,
-            discord_button1_text,
-            discord_button2_visible,
-            discord_button2_text,
+            nerd_stats_open: false,
+            #[cfg(windows)]
+            video_panel: video_panel::Panel::new(video_hwnd, video_ctx),
+            #[cfg(windows)]
+            video_draft: "M7lc1UVf-VE".to_owned(),
+            video_query: String::new(),
+            video_results: Vec::new(),
+            video_pending_query: None,
+            video_results_query: None,
+            video_search_error: None,
+            video_active: false,
+            #[cfg(windows)]
+            video_art_key: None,
+            #[cfg(windows)]
+            video_media_key: None,
+            video_browse_started: false,
+            video_browse_mode: true,
+            video_browse_topic: 0,
+            #[cfg(windows)]
+            video_fullscreen: false,
+            video_queue: Vec::new(),
+            video_queue_pos: None,
+            video_shuffle: false,
+            video_autoplay: true,
+            discord_quality: get("commandztain_discord_quality").is_none_or(|v| v == "1"),
+            discord_card: crate::discord::CardOptions {
+                customize: get("commandztain_discord_custom_card").is_none_or(|v| v == "1"),
+                lead_song: get("commandztain_discord_lead_song").is_none_or(|v| v == "1"),
+                name: get("commandztain_discord_card_name")
+                    .map(|name| if name == "BitChord CommandZtain" { "BitChord PC CommandZtain".to_owned() } else { name })
+                    .unwrap_or_else(|| "BitChord PC CommandZtain".to_owned()),
+                first_button: get("commandztain_discord_first_button").is_none_or(|v| v == "1"),
+                second_button: get("commandztain_discord_second_button").is_none_or(|v| v == "1"),
+                second_url: get("commandztain_discord_second_url")
+                    .filter(|url| url != "https://github.com/jackychan4891/BitChord-PC-Continued"
+                        && url != "https://github.com/Unknown-CommandZtain/BitChord-PC-CommandZtain")
+                    .unwrap_or_else(|| crate::discord::RELEASES_URL.to_owned()),
+                show_paused: get("commandztain_discord_show_paused").is_some_and(|v| v == "1"),
+            },
             discord_sent: None,
-            discord_sent_config: None,
             lastfm_user: crate::lastfm::user(),
             lastfm_busy: Default::default(),
             lastfm_result: Default::default(),
@@ -658,7 +823,9 @@ impl App {
             load_failed: false,
             search_text: String::new(),
             search_synced: String::new(),
-            recent_searches: get("recent_searches").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
+            recent_searches: get("recent_searches")
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default(),
             search_pending: false,
             suggestions: Default::default(),
             suggest_cache: VecDeque::new(),
@@ -686,6 +853,12 @@ impl App {
             channels_asked: None,
             switching_to: None,
             sidebar_cache: None,
+
+            liked_cache_restored: false,
+            liked_cache_saved_at: None,
+            liked_refresh_due:
+                std::time::Instant::now()
+                + std::time::Duration::from_secs(300),
             queue: Queue::new(match get("repeat").as_deref() {
                 Some("all") => Repeat::All,
                 Some("one") => Repeat::One,
@@ -699,10 +872,12 @@ impl App {
             normalize: get("normalize").is_none_or(|v| v == "1"),
             log_volume: get("log_volume").is_none_or(|v| v == "1"),
             high_quality: get("high_quality").is_none_or(|v| v == "1"),
-            bit_perfect: get("bit_perfect").is_some_and(|v| v == "1"),
+            screen_off_playback: get("screen_off_playback").is_some_and(|v| v == "1"),
             play_songs: get("play_songs").is_none_or(|v| v == "1"),
             playing_as: None,
-            output_device: get("output_device").filter(|d| !d.is_empty()).map(|id| (id, get("output_device_name").unwrap_or_default())),
+            output_device: get("output_device")
+                .filter(|d| !d.is_empty())
+                .map(|id| (id, get("output_device_name").unwrap_or_default())),
             output_devices: Vec::new(),
             updater: None,
             close_to_tray: get("close_to_tray").is_some_and(|v| v == "1"),
@@ -713,8 +888,22 @@ impl App {
             window_hidden: false,
             good_window: get("window"),
             sidebar_collapsed: get("sidebar_collapsed").is_some_and(|v| v == "1"),
-            playlist_order: get("playlist_order").map(|v| v.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
-            hidden_playlists: get("hidden_playlists").map(|v| v.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
+            playlist_order: get("playlist_order")
+                .map(|v| {
+                    v.lines()
+                        .filter(|l| !l.is_empty())
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            hidden_playlists: get("hidden_playlists")
+                .map(|v| {
+                    v.lines()
+                        .filter(|l| !l.is_empty())
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default(),
             coll_search: None,
             update_checked: None,
             update_announced: false,
@@ -724,7 +913,9 @@ impl App {
             whats_new: {
                 let current = crate::update::current_version();
                 let last = get("last_version");
-                (std::env::var_os("YTM_WHATS_NEW").is_some() || last.is_some_and(|v| crate::update::newer(&current, &v))).then_some(current)
+                (std::env::var_os("YTM_WHATS_NEW").is_some()
+                    || last.is_some_and(|v| crate::update::newer(&current, &v)))
+                .then_some(current)
             },
             restart_for_update: false,
             proxy_saved: crate::proxy::active().clone(),
@@ -751,28 +942,69 @@ impl App {
             signature_missed: Default::default(),
             signature_waiting: Default::default(),
             hires_sources,
+            hires_enabled,
+            hires_qualities,
+            hires_quality_draft: None,
+            hires_quality_options: None,
+            hires_editing: None,
+            hires_test: None,
+            hires_confirm_remove: false,
             hires_adding: false,
             hires_draft: String::new(),
             hires_focus: false,
             prefer_atmos,
             audio_info: None,
-            show_nerd_stats: get("show_nerd_stats").is_some_and(|v| v == "1"),
-            stream_stats: None,
             art_changed: -10.0,
             accent: theme::RED,
             theme_id: crate::preset::DEFAULT_ID.to_owned(),
             chrome_applied: None,
             // Dev hook: YTM_APPEARANCE=light|dark|system tries a mode without saving it.
-            appearance: theme::Appearance::from_key(&dev_var("YTM_APPEARANCE").map(str::to_owned).or_else(|| get("appearance")).unwrap_or_default()),
+            appearance: theme::Appearance::from_key(
+                &dev_var("YTM_APPEARANCE")
+                    .map(str::to_owned)
+                    .or_else(|| get("appearance"))
+                    .unwrap_or_default(),
+            ),
             anim_bg: get("anim_bg").is_none_or(|v| v == "1"),
             reactive_bg: get("reactive_bg").is_none_or(|v| v == "1"),
+
+            live_blur: get("live_blur")
+                .is_some_and(|v| v == "1"),
+
+            frosted_glass: get("frosted_glass")
+                .is_some_and(|v| v == "1")
+                && !get("liquid_glass")
+                    .is_some_and(|v| v == "1"),
+
+            liquid_glass: get("liquid_glass")
+                .is_some_and(|v| v == "1"),
+            liquid_glass_advanced: get("liquid_glass_advanced").is_some_and(|v| v == "1"),
+            advanced_glass: Default::default(),
+
+            compact_controls: get("compact_controls")
+                .is_some_and(|v| v == "1"),
+
+            player_pill_size: get("player_pill_size")
+                .and_then(|v| v.parse::<u8>().ok())
+                .unwrap_or(0)
+                .min(2),
+
+            efficiency_visuals: get("efficiency_visuals")
+                .is_some_and(|v| v == "1"),
+            canvas_visuals: get("canvas_visuals").is_none_or(|v| v == "1"),
+            canvas_reduce_motion: get("canvas_reduce_motion").is_some_and(|v| v == "1"),
             sponsorblock: get("sponsorblock").is_some_and(|v| v == "1"),
             crossfade: get("crossfade").is_some_and(|v| v == "1"),
             automix: get("automix").is_some_and(|v| v == "1"),
             handoff: false,
             pending_mix: None,
             mix_from: None,
-            crossfade_secs: get("crossfade_secs").and_then(|v| v.parse().ok()).unwrap_or(5).clamp(1, CROSSFADE_MAX),
+            crossfade_secs: get("crossfade_secs")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(5)
+                .clamp(1, CROSSFADE_MAX),
+            playback_speed: 1.0,
+            playback_pitch: 0,
             segments: None,
             segment_skipped: f64::NEG_INFINITY,
             bg_time: 0.0,
@@ -785,8 +1017,31 @@ impl App {
             wheel_pending: egui::Vec2::ZERO,
             wheel_mods: egui::Modifiers::NONE,
             np_open: false,
-            np_tab: if get("np_art").is_some_and(|v| v == "1") { NpTab::Art } else { NpTab::Lyrics },
+            np_tab: if get("np_art").is_some_and(|v| v == "1") {
+                NpTab::Art
+            } else {
+                NpTab::Lyrics
+            },
+            np_classic_layout: get("np_classic_layout")
+                .is_some_and(|v| v == "1"),
+
+            np_immersive_blend: get("np_immersive_blend")
+                .is_some_and(|v| v == "1"),
+
+            np_minimal_card: get("np_minimal_card")
+                .is_some_and(|v| v == "1"),
+
+            themed_titlebar: get("themed_titlebar")
+                .is_none_or(|v| v == "1"),
+
+            np_wave_controls: get("np_wave_controls").is_none_or(|v| v == "1"),
+            wave_mode: match get("np_waveform").as_deref() {
+                Some("standard") => nowplaying::WaveMode::Standard,
+                Some("seekable") => nowplaying::WaveMode::Seekable,
+                _ => nowplaying::WaveMode::Live,
+            },
             queue_open: false,
+            queue_edit_view: Default::default(),
             fullscreen: false,
             mini: mini::Mini::load(get),
             lyrics: None,
@@ -803,18 +1058,15 @@ impl App {
             transfer: transfer_handle,
             xfer: Default::default(),
             jam: Default::default(),
+            party_bridge: party_bridge::Bridge::new(),
             toast: None,
             actions: Vec::new(),
             dialog: None,
             share_pending: None,
             smoke: None,
         };
+        app.restore_liked_cache();
         app.request_liked(false);
-        app.audio.send(crate::audio::AudioCmd::SetBitPerfect(app.bit_perfect));
-        if app.bit_perfect {
-            // Bit-perfect output carries stereo PCM; ask the sources for the stereo copy.
-            app.backend.set_prefer_atmos(false);
-        }
         // Dev hooks: YTM_SMOKE="query" searches and plays the first song ("id:<videoId>[,<videoId>…]"
         // plays that video); YTM_SEARCH
         // only searches; YTM_PAGE opens a page; YTM_NOWPLAYING opens the overlay.
@@ -824,7 +1076,17 @@ impl App {
         let smoke = std::env::var("YTM_SMOKE").ok().filter(|q| !q.is_empty());
         if let Some(ids) = smoke.as_deref().and_then(|q| q.strip_prefix("id:")) {
             // "id:a,b,c" queues several.
-            let track = |id: &str| Track { id: id.to_owned(), title: id.to_owned(), artists: vec![], album: None, duration: None, thumbs: vec![], track_nr: None, plays: None, music_video: false };
+            let track = |id: &str| Track {
+                id: id.to_owned(),
+                title: id.to_owned(),
+                artists: vec![],
+                album: None,
+                duration: None,
+                thumbs: vec![],
+                track_nr: None,
+                plays: None,
+                music_video: false,
+            };
             app.play_list(ids.split(',').map(track).collect(), 0);
         } else if let Some(q) = smoke {
             app.go(Page::Search(q.clone()));
@@ -842,6 +1104,7 @@ impl App {
             Ok("settings") => app.go(Page::Settings),
             Ok("transfer") => app.go(Page::Transfer),
             Ok("jam") => app.go(Page::Jam),
+            Ok("replay") => app.go(Page::Replay),
             Ok(p) if p.starts_with("album:") => app.go(Page::Album(p[6..].to_owned())),
             Ok(p) if p.starts_with("artist:") => app.go(Page::Artist(p[7..].to_owned())),
             Ok(p) if p.starts_with("playlist:") => app.go(Page::Playlist(p[9..].to_owned())),
@@ -860,10 +1123,14 @@ impl App {
             app.np_open = true;
         }
         app.jam.name = get("jam_name").unwrap_or_default();
+
+        app.party_bridge
+            .load_preferences(get("party_server"), get("party_display_name"));
         // Last launch's name, picture and playlists, so they show at once; the account
         // menu and the library replace them when they arrive.
         if app.logged_in
-            && let Some(c) = get("account_cache").and_then(|j| serde_json::from_str::<AccountCache>(&j).ok())
+            && let Some(c) =
+                get("account_cache").and_then(|j| serde_json::from_str::<AccountCache>(&j).ok())
         {
             app.account_name = c.name;
             app.account_avatar = c.avatar;
@@ -875,7 +1142,20 @@ impl App {
         }
         jam::dev_hooks(&mut app);
         app.audio.set_normalize(app.normalize);
+        app.audio
+            .send(crate::audio::AudioCmd::KeepAwakeDuringPlayback(
+                app.screen_off_playback,
+            ));
         app.set_crossfade();
+
+        if let Some(backup) = &imported {
+            replay::consume_pending_backup(app.backend.data_dir());
+            app.toast(format!(
+                "Loaded {} restored preferences.",
+                backup.values.len()
+            ));
+        }
+
         app
     }
 
@@ -949,7 +1229,11 @@ impl App {
             }
             Page::New => Some(Req::Explore(self.preferred_artist_ids())),
             // The empty search is the page's landing state: nothing to ask for.
-            Page::Search(q) if !q.trim().is_empty() && self.search.as_ref().is_none_or(|s| &s.query != q) => Some(Req::Search(q.clone())),
+            Page::Search(q)
+                if !q.trim().is_empty() && self.search.as_ref().is_none_or(|s| &s.query != q) =>
+            {
+                Some(Req::Search(q.clone()))
+            }
             Page::Album(id) | Page::Playlist(id) => {
                 self.visit_list(id, matches!(self.page, Page::Album(_)));
                 None
@@ -1006,7 +1290,11 @@ impl App {
         if self.apple_covers.contains_key(&key) {
             return;
         }
-        if self.apple_missed.get(&key).is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(300)) {
+        if self
+            .apple_missed
+            .get(&key)
+            .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(300))
+        {
             return;
         }
         if !self.apple_waiting.insert(key.clone()) {
@@ -1022,7 +1310,13 @@ impl App {
 
     /// The newest frame of the release's motion sleeve, started the first time it's seen.
     /// `None` until Apple has answered (or if it has no clip for the release).
-    fn apple_sprite(&mut self, ctx: &egui::Context, album: &str, artist: &str, max_width: u32) -> Option<widgets::MotionSprite> {
+    fn apple_sprite(
+        &mut self,
+        ctx: &egui::Context,
+        album: &str,
+        artist: &str,
+        max_width: u32,
+    ) -> Option<widgets::MotionSprite> {
         if !MOTION_COVERS {
             return None;
         }
@@ -1034,7 +1328,11 @@ impl App {
     /// The artist's handwritten signature, from the service in Settings: asked for once
     /// per name, uploaded the frame it arrives. `None` while it's on its way or when
     /// the service has none for them.
-    fn signature_texture(&mut self, ctx: &egui::Context, name: &str) -> Option<egui::TextureHandle> {
+    fn signature_texture(
+        &mut self,
+        ctx: &egui::Context,
+        name: &str,
+    ) -> Option<egui::TextureHandle> {
         let endpoint = crate::artist_signature::endpoint(&self.signature_api);
         let canon = crate::artist_signature::key(name);
         if endpoint.is_empty() || canon.is_empty() {
@@ -1056,11 +1354,19 @@ impl App {
             self.signature_tex.insert(key, tex.clone());
             return Some(tex);
         }
-        if self.signature_missed.get(&key).is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(60)) {
+        if self
+            .signature_missed
+            .get(&key)
+            .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(60))
+        {
             return None;
         }
         if self.signature_waiting.insert(key.clone()) {
-            self.backend.request(Req::ArtistSignature { key, endpoint, name: name.to_owned() });
+            self.backend.request(Req::ArtistSignature {
+                key,
+                endpoint,
+                name: name.to_owned(),
+            });
         }
         None
     }
@@ -1076,19 +1382,34 @@ impl App {
 
     /// The newest frame of a motion clip, started the first time it's seen. The decoders
     /// on screen are capped so old pages don't leave threads behind.
-    fn motion_sprite(&mut self, ctx: &egui::Context, key: String, url: &str, max_width: u32) -> Option<widgets::MotionSprite> {
+    fn motion_sprite(
+        &mut self,
+        ctx: &egui::Context,
+        key: String,
+        url: &str,
+        max_width: u32,
+    ) -> Option<widgets::MotionSprite> {
         // One decoder per release. The strip and the player ask for different sizes, and
         // replacing it per caller would restart the clip every frame and never show a
         // frame: a bigger view takes over only when it needs a wider decode.
-        let stale = self.apple_motion.get(&key).map_or(true, |v| v.width < max_width);
+        let stale = self
+            .apple_motion
+            .get(&key)
+            .map_or(true, |v| v.width < max_width);
         if stale {
             if self.apple_motion.len() >= 8 {
                 self.apple_motion.clear();
             }
-            self.apple_motion.insert(key.clone(), MotionView::new(crate::motion::play(ctx, url, max_width), max_width));
+            self.apple_motion.insert(
+                key.clone(),
+                MotionView::new(crate::motion::play(ctx, url, max_width), max_width),
+            );
         }
         let tex = self.apple_motion.get_mut(&key)?.texture(ctx)?;
-        Some(widgets::MotionSprite { id: tex.id(), size: tex.size_vec2() })
+        Some(widgets::MotionSprite {
+            id: tex.id(),
+            size: tex.size_vec2(),
+        })
     }
 
     fn accent_color(&self) -> Color32 {
@@ -1097,7 +1418,11 @@ impl App {
             // A pale cover colour would barely show on light pages: deepen it.
             let luma = 0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32;
             if luma > 150.0 {
-                return theme::lerp_color(c, Color32::BLACK, ((luma - 150.0) / 105.0 * 0.45).min(0.45));
+                return theme::lerp_color(
+                    c,
+                    Color32::BLACK,
+                    ((luma - 150.0) / 105.0 * 0.45).min(0.45),
+                );
             }
         }
         c
@@ -1124,36 +1449,233 @@ impl App {
 
     /// Height of the bottom player area: the capsule's 56 points plus the margin it
     /// floats on.
+    fn player_pill_height(&self) -> f32 {
+        // Keep video controls at their verified size.
+        #[cfg(windows)]
+        if self.video_active && !self.np_open {
+            return 56.0;
+        }
+
+        match self.player_pill_size {
+            1 => 48.0,
+            2 => 44.0,
+            _ => 56.0,
+        }
+    }
+
     fn bar_height(&self) -> f32 {
-        86.0
+        self.player_pill_height() + 30.0
     }
 
     fn toast(&mut self, msg: impl Into<String>) {
         self.toast = Some((msg.into(), -1.0));
     }
-
-
 }
 
+#[cfg(windows)]
+impl App {
+    fn video_play_index(&mut self, index: usize) {
+        let Some(video) = self.video_queue.get(index).cloned() else {
+            return;
+        };
 
+        match self.video_panel.select(&video.id) {
+            Ok(()) => {
+                self.video_queue_pos = Some(index);
+                self.video_draft = video.id;
+                self.video_search_error = None;
+            }
+            Err(error) => {
+                self.video_search_error = Some(error);
+            }
+        }
+    }
 
+    fn video_next(&mut self) {
+        if let Some(index) = self.video_queue_pos {
+            if index + 1 < self.video_queue.len() {
+                self.video_play_index(index + 1);
+            }
+        }
+    }
+
+    fn video_previous(&mut self) {
+        if let Some(index) = self.video_queue_pos {
+            if index > 0 {
+                self.video_play_index(index - 1);
+            } else {
+                self.video_panel.command(
+                    "if (typeof player !== 'undefined' && player) player.seekTo(0, true);",
+                );
+            }
+        }
+    }
+
+    fn video_toggle_shuffle(&mut self) {
+        self.video_shuffle = !self.video_shuffle;
+
+        if self.video_shuffle {
+            if let Some(index) = self.video_queue_pos {
+                if index + 1 < self.video_queue.len() {
+                    shuffle(&mut self.video_queue[index + 1..]);
+                }
+            }
+        }
+    }
+}
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         dev_pace();
         self.lyric_view.release_hidden(ctx.cumulative_pass_nr());
+
+        crate::images::set_efficiency_cache(self.efficiency_visuals);
         let now = ctx.input(|i| i.time);
         self.sync_look();
         self.pump(now);
+        self.tick_liked_cache(ctx);
+
+        if self.replay.due() {
+            let video_playing = {
+                #[cfg(windows)]
+                {
+                    self.video_active
+                }
+
+                #[cfg(not(windows))]
+                {
+                    false
+                }
+            };
+
+            let active = !video_playing
+                && !self.buffering
+                && self.playing()
+                && self
+                    .audio
+                    .status
+                    .playing_gen
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                    == self.generation;
+
+            let track = if active {
+                self.playing_track().cloned()
+            } else {
+                None
+            };
+
+            self.replay.sample(
+                track.as_ref(),
+                self.generation,
+                self.audio.status.position().as_millis() as u64,
+            );
+        }
+
+        ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        // COMMANDZTAIN_AUTONEXT_SMTC_SYNC_V4
+        // The WebView starts the next video independently. Commit the native queue
+        // before artwork, Windows SMTC/FluentFlyout and Discord see the old song.
+        // This also runs while a minimized window skips most UI drawing.
+        #[cfg(windows)]
+        {
+            if let Some((index, id)) = self.video_panel.take_auto_next() {
+                if self.video_active
+                    && self
+                        .video_queue
+                        .get(index)
+                        .is_some_and(|video| video.id == id)
+                {
+                    let changed = self.video_queue_pos != Some(index) || self.video_draft != id;
+                    self.video_queue_pos = Some(index);
+                    self.video_draft = id.clone();
+                    self.video_panel.confirm_auto_next(&id);
+                    if changed {
+                        // Re-publish video metadata and fetch its thumbnail palette.
+                        self.video_media_key = None;
+                        self.video_art_key = None;
+                        log::info!("Video auto-next synchronized: {id}");
+                    }
+                    let _ = self.video_panel.take_end_request();
+                    ctx.request_repaint();
+                }
+            }
+            self.video_panel.sync_autoplay_queue(
+                &self.video_queue,
+                self.video_queue_pos,
+                self.video_active && self.video_autoplay,
+            );
+
+            self.video_panel
+                .tick_lifecycle(self.video_active, self.efficiency_visuals);
+        }
+        // COMMANDZTAIN_VIDEO_THEME_V1: request the selected video thumbnail through
+        // the SAME art/blur/palette backend as music, once per video selection.
+        #[cfg(windows)]
+        if self.video_active {
+            let requested = self
+                .video_queue_pos
+                .and_then(|i| self.video_queue.get(i))
+                .filter(|video| video.id == self.video_draft)
+                .and_then(|video| {
+                    crate::model::pick(&video.thumbs, 320)
+                        .map(|url| (format!("cz-video:{}", video.id), url.to_owned()))
+                })
+                // A direct "Load ID" video may not have result metadata.
+                .or_else(|| {
+                    let id = self.video_draft.as_str();
+                    let valid = id.len() == 11
+                        && id
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+                    valid.then(|| {
+                        (
+                            format!("cz-video:{id}"),
+                            format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"),
+                        )
+                    })
+                });
+            if let Some((key, url)) = requested {
+                if self.video_art_key.as_deref() != Some(key.as_str()) {
+                    self.video_art_key = Some(key.clone());
+                    self.backend.request(Req::Art { key, url });
+                }
+            }
+        }
+        np_extras::tick(self, ctx);
         self.skip_segments(ctx, now);
-        // System media controls and taskbar buttons follow the player however it changed.
-        let playing = self.playing() || self.buffering;
-        if let Some(m) = &mut self.media {
-            m.set_playing(playing);
+        // COMMANDZTAIN_VIDEO_DRAG_SMTC_V2: one SMTC session, not two.
+        // Active videos own the system media metadata and keyboard transport.
+        // Music takes ownership again when a new music track starts.
+        #[cfg(windows)]
+        if self.video_active {
+            video_pip::sync_smtc(self);
+        } else {
+            #[cfg(windows)]
+            if self.video_media_key.take().is_some() {
+                if let Some(track) = self.playing_track().cloned() {
+                    self.show_in_media(&track);
+                }
+            }
+            let playing = self.playing() || self.buffering;
+            if let Some(m) = &mut self.media {
+                m.set_playing(playing);
+            }
         }
         self.request_lyric_extras();
         // Upload: files from the picker, or dropped onto the window.
-        let mut files = self.picked_uploads.lock().unwrap().take().unwrap_or_default();
-        files.extend(ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).filter(|p| !p.as_os_str().is_empty()).collect::<Vec<_>>()));
+        let mut files = self
+            .picked_uploads
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap_or_default();
+        files.extend(ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_owned())
+                .filter(|p| !p.as_os_str().is_empty())
+                .collect::<Vec<_>>()
+        }));
         if !files.is_empty() {
             self.upload_files(files);
         }
@@ -1169,6 +1691,7 @@ impl eframe::App for App {
             self.apply(a);
         }
         jam::tick(self);
+        party_bridge::tick(self, ctx);
         jam::dev_script(self, ctx, now);
         if self.page_changed < 0.0 {
             self.page_changed = now;
@@ -1181,7 +1704,11 @@ impl eframe::App for App {
             if let Some(&t) = times.get(done) {
                 if now >= t {
                     ctx.data_mut(|d| d.insert_temp(id, done + 1));
-                    self.np_tab = if self.np_tab == NpTab::Lyrics { NpTab::Art } else { NpTab::Lyrics };
+                    self.np_tab = if self.np_tab == NpTab::Lyrics {
+                        NpTab::Art
+                    } else {
+                        NpTab::Lyrics
+                    };
                 } else {
                     ctx.request_repaint_after(Duration::from_secs_f64(t - now));
                 }
@@ -1208,7 +1735,8 @@ impl eframe::App for App {
         }
         self.mini.tick(ctx, now);
         self.tray_window(ctx);
-        self.window_hidden = self.tray.is_some() || ctx.input(|i| i.viewport().minimized == Some(true));
+        self.window_hidden =
+            self.tray.is_some() || ctx.input(|i| i.viewport().minimized == Some(true));
         self.sync_discord();
         self.sync_lastfm();
         self.sync_server_queue(ctx, now);
@@ -1231,6 +1759,14 @@ impl eframe::App for App {
         // showing the playing row's bars), and the synced
         // lyrics ask for every frame while they animate (the karaoke sweep must be
         // smooth). Each egui frame re-lays-out the UI, so frame rate is the main CPU cost.
+        // COMMANDZTAIN_BACKGROUND_VIDEO_AUTONEXT_V1
+        // Continue polling even when WebView2 has changed to ENDED (state 0).
+        // Without this wakeup, a background/idle window can leave the ended
+        // callback pending until the user interacts with CommandZtain.
+        #[cfg(windows)]
+        if self.video_active {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
         let playing = self.playing();
         if self.window_hidden {
             // In the tray or minimized: nothing to draw, only the player bookkeeping.
@@ -1238,12 +1774,24 @@ impl eframe::App for App {
                 ctx.request_repaint_after(Duration::from_millis(250));
             }
         } else if self.np_open && playing && !self.mini.busy() {
-            ctx.request_repaint_after(Duration::from_millis(33));
+            ctx.request_repaint_after(Duration::from_millis(if self.efficiency_visuals {
+                50
+            } else {
+                33
+            }));
         } else if playing && widgets::equalizer_shown(ctx) {
             // The playing row's bars need a steady, full rate to read as smooth.
-            ctx.request_repaint_after(Duration::from_millis(16));
+            ctx.request_repaint_after(Duration::from_millis(if self.efficiency_visuals {
+                33
+            } else {
+                16
+            }));
         } else if playing && self.anim_bg && shell::pages_bg_moves(self.look()) {
-            ctx.request_repaint_after(Duration::from_millis(66));
+            ctx.request_repaint_after(Duration::from_millis(if self.efficiency_visuals {
+                100
+            } else {
+                66
+            }));
         } else if playing || self.buffering {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
@@ -1251,14 +1799,84 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+
+        #[cfg(windows)]
+        {
+            if !self.video_active && self.video_fullscreen {
+                self.video_fullscreen = false;
+
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+
+                ctx.request_repaint();
+            }
+
+            if let Some(fullscreen) = self.video_panel.take_fullscreen_request() {
+                if self.video_active && self.video_fullscreen != fullscreen {
+                    self.video_fullscreen = fullscreen;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(fullscreen));
+                    ctx.request_repaint();
+                }
+            }
+
+            // COMMANDZTAIN_VIDEO_AUDIO_HANDOFF_V1
+            // Pause old music even if the video fails before emitting Playing.
+            if self.video_panel.take_play_request() && self.video_active {
+                self.audio.send(crate::audio::AudioCmd::Pause);
+            }
+
+            // Fallback if the browser has not installed its auto-next hook.
+            if self.video_panel.take_end_request() && self.video_active && self.video_autoplay {
+                self.video_next();
+            }
+
+            // COMMANDZTAIN_CROSS_PAGE_VIDEO_V1: don't hide WebView2 on page changes.
+            // The same WebView moves between the full Videos pane and the small overlay.
+            if !self.video_fullscreen
+                && (self.window_hidden || self.np_open || self.fullscreen || self.mini.active())
+            {
+                self.video_panel.hide();
+            }
+        }
         self.shortcuts(&ctx);
+        if !self.mini.active() {
+            self.commandztain_dialogs(&ctx);
+        }
         let now = ctx.input(|i| i.time);
         let screen = ctx.content_rect();
 
+        #[cfg(windows)]
+        if self.video_fullscreen {
+            // Escape remains an emergency keyboard fallback; no top toolbar.
+            // Normally the YouTube player's own fullscreen icon exits this mode.
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.video_panel.command(
+                    "if (typeof czSetHostFullscreen === 'function') czSetHostFullscreen(false, false); if (document.fullscreenElement) document.exitFullscreen().catch(() => {});",
+                );
+                self.video_fullscreen = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+                ctx.request_repaint();
+                return;
+            }
+
+            ui.painter().rect_filled(screen, 0.0, egui::Color32::BLACK);
+            if !self.window_hidden && !self.mini.active() {
+                if let Err(error) = self.video_panel.show(screen) {
+                    log::warn!("Video fullscreen: {error}");
+                }
+            }
+            return;
+        }
+
+        // COMMANDZTAIN_V251_BUILD5A: never strand the music window in fullscreen
+        // after navigation or the loss of its current track. Video fullscreen has
+        // already been handled above and keeps its own independent path.
+        if self.fullscreen && (!self.np_open || self.current().is_none()) {
+            self.set_fullscreen(&ctx, false);
+        }
         self.sync_look();
         let look = self.look();
-        // Now playing is dark; once it's most of the way up, so is the player bar under it.
-        let np = theme::anim_bool(&ctx, "np-open", self.np_open && self.current().is_some(), 0.42);
+        // One position for the underlying layout, header and player overlay.
+        let np = nowplaying::transition_progress(self, &ctx, now);
         let light = self.light_pages(&ctx) && np < 0.5 && !self.fullscreen;
         theme::set_mode(&ctx, light);
         if self.chrome_applied.as_deref() != Some(look.id.as_str()) {
@@ -1269,18 +1887,43 @@ impl eframe::App for App {
             self.chrome_applied = Some(look.id.clone());
         }
         let accent = self.accent_color();
+        theme::set_liquid_popup_accent(&ctx, self.liquid_glass.then_some(accent));
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("accent"), accent));
         let app_style = &look.app;
         // Once now playing has slid all the way up it hides everything but the player
         // bar, so the pages and the full-screen background under it aren't drawn.
         let covered = !self.fullscreen && np >= 1.0;
-        let bar_strip = egui::Rect::from_min_max(egui::pos2(screen.left(), screen.bottom() - self.bar_height()), screen.max);
+        let bar_strip = egui::Rect::from_min_max(
+            egui::pos2(screen.left(), screen.bottom() - self.bar_height()),
+            screen.max,
+        );
         titlebar::set_fullscreen(&ctx, self.fullscreen);
+
+        ctx.data_mut(|d| {
+            d.insert_temp(
+                egui::Id::new("commandztain-frosted-glass"),
+                self.frosted_glass || self.liquid_glass,
+            );
+
+            d.insert_temp(
+                egui::Id::new("commandztain-liquid-glass"),
+                self.liquid_glass,
+            );
+        });
+
+        titlebar::update_caption(
+            self.themed_titlebar,
+            self.accent_color(),
+            self.light_pages(&ctx) && np <= 0.001,
+        );
         // The mini player, or nothing but the background while the window changes size.
         let layout = self.mini.layout(&ctx);
         // The strip's window is cut to the same corner as the artwork it frames; the
         // full window keeps its corners.
-        crate::fullscreen::set_rounded((layout == mini::Layout::Mini).then(|| (theme::thumb_radius() + 1.0) * ctx.pixels_per_point()));
+        crate::fullscreen::set_rounded(
+            (layout == mini::Layout::Mini)
+                .then(|| (theme::thumb_radius() + 1.0) * ctx.pixels_per_point()),
+        );
         if layout != mini::Layout::Full {
             shell::background(self, ui, screen, now, None);
             if layout == mini::Layout::Mini {
@@ -1294,13 +1937,22 @@ impl eframe::App for App {
             return;
         }
         shell::background(self, ui, screen, now, covered.then_some(bar_strip));
-        if !self.fullscreen && !covered {
-            // The top of the window, down to the search box's row: what's on it comes after.
-            titlebar::drag_area(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
+
+        let header_queue =
+            theme::anim_bool(&ctx, "queue-drawer", self.queue_open && !self.np_open, 0.25);
+
+        // COMMANDZTAIN_V251_BUILD5A3: integrated styles stay integrated at
+        // every normal window size, including Windows Snap and queue layouts.
+        // set_integrated_frame still gates this by the selected window style.
+        titlebar::set_integrated_frame(&ctx, !self.fullscreen);
+
+        if !self.fullscreen {
+            titlebar::reserve_strip(ui);
         }
         if !self.fullscreen && covered {
             // Now playing hides the pages: the player bar keeps its full-width place.
-            egui::Panel::bottom("player").resizable(false)
+            egui::Panel::bottom("player")
+                .resizable(false)
                 .exact_size(self.bar_height())
                 .frame(egui::Frame::new())
                 .show_separator_line(false)
@@ -1310,68 +1962,285 @@ impl eframe::App for App {
             use crate::preset::SidebarStyle;
             let side_alpha = app_style.sidebar_alpha.clamp(0.0, 1.0);
             // The logo's row is 32 points tall.
-            let side_margin = egui::Margin { left: 14, right: 14, top: titlebar::top_margin(16, 32.0), bottom: 16 };
+            let side_margin = egui::Margin {
+                left: 14,
+                right: 14,
+                top: titlebar::top_margin(16, 32.0),
+                bottom: 16,
+            };
             let side_frame = match app_style.sidebar {
-                SidebarStyle::Glass => egui::Frame::new().fill(theme::panel(side_alpha)).inner_margin(side_margin),
+                SidebarStyle::Glass => egui::Frame::new()
+                    .fill(theme::panel(side_alpha))
+                    .inner_margin(side_margin),
                 SidebarStyle::Transparent => egui::Frame::new().inner_margin(side_margin),
-                SidebarStyle::Solid => egui::Frame::new().fill(look.solid()).inner_margin(side_margin),
+                SidebarStyle::Solid => egui::Frame::new()
+                    .fill(look.solid())
+                    .inner_margin(side_margin),
                 SidebarStyle::Floating => egui::Frame::new()
                     .fill(theme::panel(side_alpha.max(0.3)))
                     .stroke(egui::Stroke::new(1.0, theme::glass(0.08)))
                     .corner_radius(egui::CornerRadius::same(theme::panel_radius().max(12)))
-                    .outer_margin(egui::Margin { left: 10, right: 4, top: 10, bottom: 10 })
+                    .outer_margin(egui::Margin {
+                        left: 10,
+                        right: 4,
+                        top: 10,
+                        bottom: 10,
+                    })
                     .inner_margin(egui::Margin::symmetric(12, 14)),
             };
+            let advanced_sidebar = self.liquid_glass
+                && self.liquid_glass_advanced
+                && !self.efficiency_visuals
+                && self.advanced_glass.available()
+                && !self.np_open
+                && np <= 0.001
+                && ui.available_rect_before_wrap().height() >= 400.0;
+            let side_frame = if advanced_sidebar {
+                side_frame
+                    .fill(egui::Color32::TRANSPARENT)
+                    .stroke(egui::Stroke::NONE)
+            } else if self.frosted_glass || self.liquid_glass {
+                side_frame
+                    .fill(shell::frosted_fill(self, 0.42))
+                    .stroke(egui::Stroke::new(1.0, theme::glass(0.15)))
+            } else {
+                side_frame
+            };
+
             // The sidebar first, so it runs the window's full height: the player floats
             // over the main section only, and the page content scrolls under it.
-            egui::Panel::left("nav").resizable(false)
-                .exact_size(shell::SIDEBAR_W - (shell::SIDEBAR_W - shell::RAIL_W) * shell::sidebar_collapse(self, &ctx))
+            let sidebar_width = shell::SIDEBAR_W
+                - (shell::SIDEBAR_W - shell::RAIL_W) * shell::sidebar_collapse(self, &ctx);
+            egui::Panel::left("nav")
+                .resizable(false)
+                .exact_size(sidebar_width)
                 .frame(side_frame)
                 .show_separator_line(false)
-                .show(ui, |ui| shell::sidebar(self, ui));
-            let section = ui.available_rect_before_wrap();
-            let q = theme::anim_bool(&ctx, "queue-drawer", self.queue_open && !self.np_open, 0.25);
-            if q > 0.01 {
-                egui::Panel::right("queue").resizable(false)
-                    .exact_size(340.0 * q)
-                    .frame(egui::Frame::new().fill(theme::panel(0.42)).inner_margin(egui::Margin::symmetric(14, 16)))
+                .show(ui, |ui| {
+                    if advanced_sidebar {
+                        // Retain the panel's reserved width and existing hitboxes.
+                        // Paint only the ambient backdrop, not the playlist icons.
+                        let rect = ui.max_rect().expand(7.0).intersect(ui.clip_rect());
+                        shell::paint_liquid_surface(ui, self, rect, 18.0, 0.59);
+                    }
+                    shell::sidebar(self, ui);
+                });
+
+            let q = header_queue;
+            // Keep room for the integrated navigation, account and window buttons.
+            // Allow for the central margins (56) and floating sidebar padding (14).
+            let queue_width = if titlebar::integrated_frame(&ctx) {
+                340.0_f32.min((screen.width() - sidebar_width - 70.0 - 260.0).max(0.0))
+            } else {
+                340.0
+            };
+            if q > 0.01 && queue_width * q > 1.0 {
+                egui::Panel::right("queue")
+                    .resizable(false)
+                    .exact_size(queue_width * q)
+                    .frame(
+                        egui::Frame::new()
+                            .fill(if self.frosted_glass || self.liquid_glass {
+                                shell::frosted_fill(self, 0.46)
+                            } else {
+                                theme::panel(0.42)
+                            })
+                            .stroke(if self.frosted_glass || self.liquid_glass {
+                                egui::Stroke::new(1.0, theme::glass(0.15))
+                            } else {
+                                egui::Stroke::NONE
+                            })
+                            .inner_margin(egui::Margin::symmetric(14, 16)),
+                    )
                     .show_separator_line(false)
                     .show(ui, |ui| shell::queue_drawer(self, ui));
             }
-            let main_right = ui.available_rect_before_wrap().right();
-            egui::CentralPanel::default()
-                .frame(egui::Frame::new().inner_margin(egui::Margin { left: 28, right: 28, top: titlebar::top_margin(14, 42.0), bottom: 0 }))
-                .show(ui, |ui| {
-                    shell::top_bar(self, ui);
-                    ui.add_space(2.0);
-                    pages::page(self, ui, now);
-                });
-            // The player: a frosted strip over the bottom of the main section, above the
-            // pages, so their last rows fade under it instead of stopping at a seam.
-            let strip = egui::Rect::from_min_max(egui::pos2(section.left(), screen.bottom() - self.bar_height()), egui::pos2(main_right, screen.bottom()));
-            egui::Area::new(egui::Id::new("player-bar"))
-                .fixed_pos(strip.min)
-                .order(egui::Order::Middle)
-                .show(&ctx, |ui| {
-                    ui.scope_builder(egui::UiBuilder::new().max_rect(strip).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
-                        shell::player_bar(self, ui, now, true);
+
+            // RC1-F1: Advanced Glass must sample actual page content, not a
+            // reserved empty bottom panel. Keep the normal layout for other modes,
+            // native video, selection mode, narrow windows and player transitions.
+            let main_rect = ui.available_rect_before_wrap();
+            let float_dock = self.liquid_glass
+                && self.liquid_glass_advanced
+                && !self.efficiency_visuals
+                && self.advanced_glass.available()
+                && !self.np_open
+                && np <= 0.001
+                && !self.selection.on(&self.page)
+                && main_rect.width() >= 400.0
+                && main_rect.height() >= self.bar_height() + 140.0
+                && matches!(
+                    &self.page,
+                    Page::Home
+                        | Page::New
+                        | Page::Radio
+                        | Page::Search(_)
+                        | Page::Album(_)
+                        | Page::Playlist(_)
+                        | Page::Artist(_)
+                        | Page::Library(_)
+                        | Page::Downloads
+                        | Page::Settings
+                );
+            let dock_rect = egui::Rect::from_min_max(
+                egui::pos2(main_rect.left(), main_rect.bottom() - self.bar_height()),
+                main_rect.max,
+            );
+            if !float_dock {
+                egui::Panel::bottom("commandztain-material3-dock")
+                    .resizable(false)
+                    .exact_size(self.bar_height())
+                    .frame(
+                        egui::Frame::new().fill(if self.frosted_glass || self.liquid_glass {
+                            egui::Color32::TRANSPARENT
+                        } else {
+                            theme::panel(0.88)
+                        }),
+                    )
+                    .show_separator_line(false)
+                    .show(ui, |ui| {
+                        shell::player_bar(self, ui, now, false);
                     });
+            }
+
+            // RC1-F6: allow a partial glass overlap for Integrated Windows.
+            // Editable search, native video, selection, compact windows and
+            // Integrated Traffic Lights retain their reserved header layout.
+            let float_header = float_dock
+                && main_rect.width() >= 760.0
+                && (!titlebar::integrated_frame(&ctx) || titlebar::integrated_windows(&ctx))
+                && matches!(
+                    &self.page,
+                    Page::Home
+                        | Page::New
+                        | Page::Radio
+                        | Page::Album(_)
+                        | Page::Playlist(_)
+                        | Page::Artist(_)
+                );
+            let integrated_glass_header = float_header && titlebar::integrated_windows(&ctx);
+            let mut header_rect = None;
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().inner_margin(egui::Margin {
+                    left: 28,
+                    right: 28,
+                    top: titlebar::top_margin(14, 42.0),
+                    bottom: 0,
+                }))
+                .show(ui, |ui| {
+                    // Keep the account control in a non-scrolling header.
+                    // The account icon is painted at the top of this panel, while
+                    // the native/custom window controls occupy the window's top edge.
+                    // Without a reserved header row, the page ScrollArea begins
+                    // underneath them and its song tiles collide with the controls
+                    // as the user scrolls down.
+                    if float_header {
+                        let panel = ui.max_rect();
+                        header_rect = Some(egui::Rect::from_min_size(
+                            panel.min,
+                            egui::vec2(panel.width(), titlebar::HEIGHT),
+                        ));
+                        self.search_rect = None;
+                        // The inline search pill starts at panel.top() - 2 and
+                        // is 42 points tall. Its center is 19 points below panel.top().
+                        // Keep that upper strip outside the scroll area. At rest,
+                        // preserve the original full header spacing with scroll padding.
+                        let reserved_top = if integrated_glass_header { 19.0 } else { 0.0 };
+                        if reserved_top > 0.0 {
+                            ui.add_space(reserved_top);
+                        }
+                        pages::page(self, ui, now, titlebar::HEIGHT - reserved_top);
+                    } else {
+                        // Settings keeps its reserved header and searchable controls.
+                        // Only use the glass navigation capsule and foreground account
+                        // button here; the page itself can scroll behind the dock.
+                        let settings_glass_header = float_dock
+                            && matches!(&self.page, Page::Settings)
+                            && main_rect.width() >= 760.0
+                            && !titlebar::integrated_frame(&ctx);
+                        let header_height = shell::top_bar(self, ui, settings_glass_header);
+                        ui.add_space(header_height);
+                        pages::page(self, ui, now, 0.0);
+                    }
+
+                    #[cfg(windows)]
+                    if ui.ctx().egui_wants_keyboard_input()
+                        && ui.input(|i| i.pointer.primary_pressed())
+                    {
+                        self.video_panel.give_focus_to_app();
+                    }
                 });
+            if let Some(rect) = header_rect {
+                // The header's middle layer is painted after the scrolling page,
+                // so the search and navigation pills sample actual page pixels.
+                // Include the two-point search overhang in the clip rectangle.
+                let mut clip = rect.expand2(egui::vec2(0.0, 2.0));
+                if integrated_glass_header {
+                    // Include the existing safe top-edge drag strip as well.
+                    clip.min.y = main_rect.top().min(clip.min.y);
+                }
+                let area_pos = if integrated_glass_header {
+                    clip.min
+                } else {
+                    rect.min
+                };
+                egui::Area::new(egui::Id::new("commandztain-advanced-floating-header"))
+                    .order(egui::Order::Middle)
+                    .fixed_pos(area_pos)
+                    .movable(false)
+                    .constrain(false)
+                    .show(&ctx, |ui| {
+                        ui.set_clip_rect(clip);
+                        // Protect the integrated controls and their drag strip
+                        // from click targets in the page underneath.
+                        ui.allocate_rect(
+                            if integrated_glass_header { clip } else { rect },
+                            egui::Sense::hover(),
+                        );
+                        let mut header_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                        header_ui.set_clip_rect(clip);
+                        shell::top_bar(self, &mut header_ui, true);
+                    });
+            }
+            if float_dock {
+                // The page already provides 96 points of trailing scroll padding,
+                // enough to bring its last row above the 74-86 point dock strip.
+                // A separate middle layer places the callback after page painting
+                // and keeps pointer input on the player rather than rows beneath it.
+                egui::Area::new(egui::Id::new("commandztain-advanced-floating-dock"))
+                    .order(egui::Order::Middle)
+                    .fixed_pos(dock_rect.min)
+                    .movable(false)
+                    .constrain(false)
+                    .show(&ctx, |ui| {
+                        ui.set_clip_rect(dock_rect);
+                        ui.allocate_rect(dock_rect, egui::Sense::hover());
+                        let mut dock_ui = ui.new_child(egui::UiBuilder::new().max_rect(dock_rect));
+                        dock_ui.set_clip_rect(dock_rect);
+                        shell::player_bar(self, &mut dock_ui, now, false);
+                    });
+            }
         }
         if np > 0.001 {
             let pages = theme::set_mode(&ctx, false);
-            nowplaying::overlay(self, &ctx, now);
+            nowplaying::overlay(self, &ctx, now, np);
             theme::set_mode(&ctx, pages);
         }
+        // COMMANDZTAIN_CROSS_PAGE_VIDEO_V1: one WebView, visible across pages.
+        #[cfg(windows)]
+        video_pip::draw(self, &ctx, screen);
         self.draw_dialog(&ctx);
+        np_extras::draw_info(self, &ctx);
         notes::card(self, &ctx);
         notes::dialog(self, &ctx);
-        if let Some(url) = self.share_pending.take() { ctx.copy_text(url); }
+        if let Some(url) = self.share_pending.take() {
+            ctx.copy_text(url);
+        }
         shell::suggestions(self, &ctx);
         shell::toast(self, &ctx, now);
 
         // The player keeps the window buttons too: the top right stays the window's.
-        titlebar::window_buttons(&ctx);
+        titlebar::window_buttons(&ctx, self.accent_color(), self.themed_titlebar);
         titlebar::resize_edges(&ctx);
         // Back from the mini player.
         self.mini.fade_in(&ctx, now, shell::base_color(self));
@@ -1411,7 +2280,8 @@ impl eframe::App for App {
             let (x, y) = v.split_once(',')?;
             Some((x.trim().parse::<f32>().ok()?, y.trim().parse::<f32>().ok()?))
         }) {
-            raw.events.retain(|e| !matches!(e, egui::Event::PointerMoved(_) | egui::Event::PointerGone));
+            raw.events
+                .retain(|e| !matches!(e, egui::Event::PointerMoved(_) | egui::Event::PointerGone));
             raw.events.push(egui::Event::PointerMoved(egui::pos2(x, y)));
         }
     }
@@ -1428,21 +2298,43 @@ impl eframe::App for App {
         storage.set_string("repeat", repeat.into());
         let b = |v: bool| if v { "1" } else { "0" }.to_owned();
         storage.set_string("autoplay", b(self.autoplay));
-        storage.set_string("recent_searches", serde_json::to_string(&self.recent_searches).unwrap_or_default());
+        storage.set_string(
+            "recent_searches",
+            serde_json::to_string(&self.recent_searches).unwrap_or_default(),
+        );
         storage.set_string("jam_name", self.jam.name.clone());
+
+        self.party_bridge.save_preferences(storage);
         let cache = self.logged_in.then(|| AccountCache {
             name: self.account_name.clone(),
             avatar: self.account_avatar.clone(),
-            playlists: self.library.as_ref().map(|l| l.playlists.clone()).or_else(|| self.sidebar_cache.clone()).unwrap_or_default(),
+            playlists: self
+                .library
+                .as_ref()
+                .map(|l| l.playlists.clone())
+                .or_else(|| self.sidebar_cache.clone())
+                .unwrap_or_default(),
         });
-        storage.set_string("account_cache", cache.and_then(|c| serde_json::to_string(&c).ok()).unwrap_or_default());
+        storage.set_string(
+            "account_cache",
+            cache
+                .and_then(|c| serde_json::to_string(&c).ok())
+                .unwrap_or_default(),
+        );
         storage.set_string("normalize", b(self.normalize));
         storage.set_string("log_volume", b(self.log_volume));
         storage.set_string("high_quality", b(self.high_quality));
-        storage.set_string("bit_perfect", b(self.bit_perfect));
+        storage.set_string("screen_off_playback", b(self.screen_off_playback));
         storage.set_string("play_songs", b(self.play_songs));
         let folder = crate::downloads::folder();
-        storage.set_string("download_dir", if folder == crate::downloads::default_folder() { String::new() } else { folder.display().to_string() });
+        storage.set_string(
+            "download_dir",
+            if folder == crate::downloads::default_folder() {
+                String::new()
+            } else {
+                folder.display().to_string()
+            },
+        );
         let (device, device_name) = self.output_device.clone().unzip();
         storage.set_string("output_device", device.unwrap_or_default());
         storage.set_string("output_device_name", device_name.unwrap_or_default());
@@ -1475,21 +2367,48 @@ impl eframe::App for App {
             }
         }
         storage.set_string("playlist_order", self.playlist_order.join("\n"));
-        storage.set_string("hidden_playlists", self.hidden_playlists.iter().cloned().collect::<Vec<_>>().join("\n"));
+        storage.set_string(
+            "hidden_playlists",
+            self.hidden_playlists
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
         // Pretend versions (dev hook) mustn't decide the real "what's new".
         if std::env::var_os("YTM_UPDATE_AS").is_none() {
             storage.set_string("last_version", crate::update::current_version());
         }
         storage.set_string("discord_enabled", b(self.discord_enabled));
-        storage.set_string("discord_use_details", b(self.discord_use_details));
-        storage.set_string("discord_show_audio_quality", b(self.discord_show_audio_quality));
-        storage.set_string("discord_advanced_mode", b(self.discord_advanced_mode));
-        storage.set_string("discord_activity_type", self.discord_activity_type.key().to_owned());
-        storage.set_string("discord_activity_name", self.discord_activity_name.clone());
-        storage.set_string("discord_button1_visible", b(self.discord_button1_visible));
-        storage.set_string("discord_button1_text", self.discord_button1_text.clone());
-        storage.set_string("discord_button2_visible", b(self.discord_button2_visible));
-        storage.set_string("discord_button2_text", self.discord_button2_text.clone());
+        storage.set_string("commandztain_discord_quality", b(self.discord_quality));
+        storage.set_string(
+            "commandztain_discord_show_paused",
+            b(self.discord_card.show_paused),
+        );
+        storage.set_string(
+            "commandztain_discord_custom_card",
+            b(self.discord_card.customize),
+        );
+        storage.set_string(
+            "commandztain_discord_lead_song",
+            b(self.discord_card.lead_song),
+        );
+        storage.set_string(
+            "commandztain_discord_card_name",
+            self.discord_card.name.clone(),
+        );
+        storage.set_string(
+            "commandztain_discord_first_button",
+            b(self.discord_card.first_button),
+        );
+        storage.set_string(
+            "commandztain_discord_second_button",
+            b(self.discord_card.second_button),
+        );
+        storage.set_string(
+            "commandztain_discord_second_url",
+            self.discord_card.second_url.clone(),
+        );
         if dev_var("YTM_APPEARANCE").is_none() {
             storage.set_string("appearance", self.appearance.key().to_owned());
         }
@@ -1501,35 +2420,91 @@ impl eframe::App for App {
         }
         storage.set_string("anim_bg", b(self.anim_bg));
         storage.set_string("reactive_bg", b(self.reactive_bg));
+
+        storage.set_string("live_blur", b(self.live_blur));
+
+        storage.set_string("frosted_glass", b(self.frosted_glass));
+
+        storage.set_string("liquid_glass", b(self.liquid_glass));
+        storage.set_string("liquid_glass_advanced", b(self.liquid_glass_advanced));
+
+        storage.set_string("compact_controls", b(self.compact_controls));
+
+        storage.set_string("player_pill_size", self.player_pill_size.to_string());
+
+        storage.set_string("efficiency_visuals", b(self.efficiency_visuals));
+        storage.set_string("canvas_visuals", b(self.canvas_visuals));
+        storage.set_string("canvas_reduce_motion", b(self.canvas_reduce_motion));
         storage.set_string("signature_api", self.signature_api.clone());
         storage.set_string("hires_source", self.hires_sources.join("\n"));
+        if let Ok(qualities) = serde_json::to_string(&self.hires_qualities) {
+            storage.set_string("hires_qualities", qualities);
+        }
+        storage.set_string(
+            "hires_enabled",
+            self.hires_enabled
+                .iter()
+                .map(|enabled| if *enabled { "1" } else { "0" })
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
         storage.set_string("prefer_atmos", b(self.prefer_atmos));
-        storage.set_string("show_nerd_stats", b(self.show_nerd_stats));
         storage.set_string("sponsorblock", b(self.sponsorblock));
         storage.set_string("crossfade", b(self.crossfade));
         storage.set_string("automix", b(self.automix));
         storage.set_string("crossfade_secs", self.crossfade_secs.to_string());
+
         storage.set_string("show_roman", b(self.show_roman));
         storage.set_string("show_trans", b(self.show_trans));
         // Background test runs mustn't change the listener's sources or per-song picks.
-        if std::env::var_os("YTM_BACKGROUND").is_none() || std::env::var_os("YTM_SAVE_SESSION").is_some() {
+        if std::env::var_os("YTM_BACKGROUND").is_none()
+            || std::env::var_os("YTM_SAVE_SESSION").is_some()
+        {
             self.lyric_prefs.save(storage);
         }
         storage.set_string("np_art", b(self.np_tab == NpTab::Art));
+
+        storage.set_string("np_classic_layout", b(self.np_classic_layout));
+
+        storage.set_string("np_immersive_blend", b(self.np_immersive_blend));
+
+        storage.set_string("np_minimal_card", b(self.np_minimal_card));
+
+        storage.set_string("themed_titlebar", b(self.themed_titlebar));
+        storage.set_string("np_wave_controls", b(self.np_wave_controls));
+        storage.set_string(
+            "np_waveform",
+            match self.wave_mode {
+                nowplaying::WaveMode::Live => "live",
+                nowplaying::WaveMode::Seekable => "seekable",
+                nowplaying::WaveMode::Standard => "standard",
+            }
+            .to_owned(),
+        );
         // Background test runs leave the user's real "last song" alone unless asked.
-        let test_run = std::env::var_os("YTM_BACKGROUND").is_some() && std::env::var_os("YTM_SAVE_SESSION").is_none();
+        let test_run = std::env::var_os("YTM_BACKGROUND").is_some()
+            && std::env::var_os("YTM_SAVE_SESSION").is_none();
         if let Some(s) = self.session_json().filter(|_| !test_run) {
             storage.set_string(SESSION_KEY, s);
         }
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        self.party_bridge.stop_session();
+        self.replay.flush();
+
+        if let Some(gl) = gl {
+            self.advanced_glass.destroy(gl);
+        }
         if let (Some(bg), Some(gl)) = (&self.bg, gl) {
             bg.destroy(gl);
         }
         // A downloaded update installs only when the user restarted for it; nothing is
         // installed behind their back as the app closes.
-        let update_ready = self.updater.as_ref().is_some_and(|u| matches!(u.state(), crate::update::State::Ready { .. }));
+        let update_ready = self
+            .updater
+            .as_ref()
+            .is_some_and(|u| matches!(u.state(), crate::update::State::Ready { .. }));
         if let Some(u) = &self.updater
             && self.restart_for_update
         {
@@ -1545,15 +2520,24 @@ const SESSION_KEY: &str = "session";
 
 /// Start this exe again once this process has saved and exited.
 fn relaunch() {
-    let Ok(exe) = std::env::current_exe() else { return };
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
     log::info!("restarting");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         const DETACHED_PROCESS: u32 = 0x0000_0008;
-        let script = format!("ping -n 3 127.0.0.1 >NUL & start \"\" \"{}\"", exe.display());
-        let _ = std::process::Command::new("cmd").arg("/C").raw_arg(&script).creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS).spawn();
+        let script = format!(
+            "ping -n 3 127.0.0.1 >NUL & start \"\" \"{}\"",
+            exe.display()
+        );
+        let _ = std::process::Command::new("cmd")
+            .arg("/C")
+            .raw_arg(&script)
+            .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+            .spawn();
     }
     #[cfg(not(windows))]
     {
@@ -1590,11 +2574,20 @@ struct PlayingAs {
     song: Track,
 }
 
-
 /// A restored window size can exceed the monitor (e.g. saved after maximizing),
 /// leaving the player bar partly off-screen. Once at startup, maximize instead.
 fn fit_window_to_monitor(ctx: &egui::Context) {
     let done = egui::Id::unique("fit-window-checked");
+    // COMMANDZTAIN_WINDOW_RECOVERY_V5: one-shot startup recovery, only if opted in.
+    // Normal saved window settings remain unchanged without the environment flag.
+    if std::env::var_os("COMMANDZTAIN_WINDOW_RECOVERY").is_some() {
+        ctx.data_mut(|d| d.insert_temp(done, true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(1200.0, 760.0)));
+        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(60.0, 60.0)));
+        return;
+    }
     if ctx.data(|d| d.get_temp::<bool>(done).unwrap_or(false)) {
         return;
     }
@@ -1603,27 +2596,43 @@ fn fit_window_to_monitor(ctx: &egui::Context) {
         // builder, so push the test window off-screen here, before it's ever shown.
         ctx.data_mut(|d| d.insert_temp(done, true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
-        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(-4000.0, 0.0)));
+        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
+            -4000.0, 0.0,
+        )));
         // YTM_SIZE=WxH tests other window sizes (e.g. the narrow layout).
         let size = std::env::var("YTM_SIZE").ok().and_then(|v| {
             let (w, h) = v.split_once('x')?;
             Some(egui::vec2(w.parse().ok()?, h.parse().ok()?))
         });
-        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size.unwrap_or(egui::vec2(1920.0, 1057.0))));
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(
+            size.unwrap_or(egui::vec2(1920.0, 1057.0)),
+        ));
         return;
     }
-    let (outer, monitor, maximized) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().monitor_size, i.viewport().maximized));
-    let (Some(outer), Some(monitor)) = (outer, monitor) else { return };
+    let (outer, monitor, maximized) = ctx.input(|i| {
+        (
+            i.viewport().outer_rect,
+            i.viewport().monitor_size,
+            i.viewport().maximized,
+        )
+    });
+    let (Some(outer), Some(monitor)) = (outer, monitor) else {
+        return;
+    };
     ctx.data_mut(|d| d.insert_temp(done, true));
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, monitor);
     // A saved size below the minimum (closed while minimized saves a tiny one, which
     // eframe restores as-is) would open a window too small to see: start over centred.
     let min = egui::Vec2::from(crate::MIN_SIZE);
     if maximized != Some(true) && (outer.width() < min.x || outer.height() < min.y) {
-        let size = egui::Vec2::from(crate::DEFAULT_SIZE).min(monitor * 0.9).max(min);
+        let size = egui::Vec2::from(crate::DEFAULT_SIZE)
+            .min(monitor * 0.9)
+            .max(min);
         log::info!("window {outer:?} is below the minimum size; resetting to {size:?}");
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
-        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(((monitor - size) / 2.0).max(egui::Vec2::ZERO).to_pos2()));
+        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(
+            ((monitor - size) / 2.0).max(egui::Vec2::ZERO).to_pos2(),
+        ));
         return;
     }
     // A little slack for the invisible resize borders Windows adds around the frame.
@@ -1642,7 +2651,12 @@ fn smooth_wheel(app: &mut App, ctx: &egui::Context, raw: &mut egui::RawInput) {
     const GLIDE: f32 = 0.06; // time constant, seconds (settles in ~0.18 s)
     let viewport_h = raw.screen_rect.map_or(800.0, |r| r.height());
     raw.events.retain(|e| match e {
-        egui::Event::MouseWheel { unit, delta, modifiers, .. } if !modifiers.command && !modifiers.ctrl => {
+        egui::Event::MouseWheel {
+            unit,
+            delta,
+            modifiers,
+            ..
+        } if !modifiers.command && !modifiers.ctrl => {
             let px = match unit {
                 egui::MouseWheelUnit::Line => *delta * NOTCH_PX,
                 egui::MouseWheelUnit::Page => *delta * viewport_h * 0.8,
@@ -1692,8 +2706,7 @@ pub fn shuffle<T>(v: &mut [T]) {
 /// Whether this is the installed or the portable app (updates only apply there). It
 /// can't change while running, and the check touches the disk, so it runs once.
 fn updatable() -> bool {
-    static UPDATABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *UPDATABLE.get_or_init(|| crate::update::installed() || crate::update::portable_dir().is_some())
+    false // No upstream binaries may replace CommandZtain.
 }
 
 pub fn fmt_time(secs: u32) -> String {
@@ -1712,8 +2725,14 @@ mod session_tests {
         // A song (or a session without a song version) saves as before, so an older
         // version, or a jam guest on one, reads it too.
         let saved = serde_json::to_string(&s).unwrap();
-        assert!(!saved.contains("music_video") && !saved.contains("playing_as"), "{saved}");
-        let video = Track { music_video: true, ..s.queue[0].clone() };
+        assert!(
+            !saved.contains("music_video") && !saved.contains("playing_as"),
+            "{saved}"
+        );
+        let video = Track {
+            music_video: true,
+            ..s.queue[0].clone()
+        };
         let back: Track = serde_json::from_str(&serde_json::to_string(&video).unwrap()).unwrap();
         assert!(back.music_video);
     }

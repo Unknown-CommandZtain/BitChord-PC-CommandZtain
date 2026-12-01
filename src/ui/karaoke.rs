@@ -25,7 +25,10 @@ use std::sync::Arc;
 use egui::epaint::Vertex;
 use egui::epaint::text::FontsView;
 use egui::layers::ShapeIdx;
-use egui::{Color32, ColorImage, FontId, Galley, Mesh, Pos2, Rect, Shape, TextureHandle, TextureId, TextureOptions, Vec2, pos2, vec2};
+use egui::{
+    Color32, ColorImage, FontId, Galley, Mesh, Pos2, Rect, Shape, TextureHandle, TextureId,
+    TextureOptions, Vec2, pos2, vec2,
+};
 
 use crate::lyrics::{Line, Lyrics, Part, Sync};
 use crate::preset::{BlurScope, Fill, LyricStyle, ThemeCss, Weight};
@@ -174,16 +177,31 @@ impl Cfg {
     /// `width`: the lyrics panel; `viewport`: the window (the theme's media queries).
     /// The most a line is scaled up: while sung, or under a theme's hover scale.
     fn max_scale(&self) -> f32 {
-        self.active_scale.max(self.css.as_ref().and_then(|c| c.hover_scale).unwrap_or(1.0)).max(1.0)
+        self.active_scale
+            .max(self.css.as_ref().and_then(|c| c.hover_scale).unwrap_or(1.0))
+            .max(1.0)
     }
 
-    fn new(s: &LyricStyle, accent: Color32, width: f32, viewport: f32, centered: bool, scale: f32) -> Self {
+    fn new(
+        s: &LyricStyle,
+        accent: Color32,
+        width: f32,
+        viewport: f32,
+        centered: bool,
+        scale: f32,
+    ) -> Self {
         let css = s.css.clone();
         // Font size and rem: a theme's own `--blyrics-font-size` steps in YouTube Music's
         // 10 px rem; otherwise 48 pt scaled by the preset with the extension's proportions.
         let (mut size, mut rem) = match css.as_ref().filter(|c| !c.font_rem.is_empty()) {
             Some(c) => {
-                let r = c.font_rem.iter().filter(|st| viewport >= st[0]).map(|st| st[1]).next_back().unwrap_or(c.font_rem[0][1]);
+                let r = c
+                    .font_rem
+                    .iter()
+                    .filter(|st| viewport >= st[0])
+                    .map(|st| st[1])
+                    .next_back()
+                    .unwrap_or(c.font_rem[0][1]);
                 (r * 10.0, 10.0)
             }
             None => {
@@ -211,17 +229,32 @@ impl Cfg {
             Some(_) => Weight::Regular,
             None => s.weight,
         };
-        let wave = css.as_ref().and_then(|c| c.letter_wave).unwrap_or([0.05, 0.02, 0.9, 1.11]);
+        let wave = css
+            .as_ref()
+            .and_then(|c| c.letter_wave)
+            .unwrap_or([0.05, 0.02, 0.9, 1.11]);
         // The app's own look: a letter rises by the preset's lift and stays there, so
         // the words already sung sit above the line being sung.
-        let (crest, settle) = if css.is_some() { (wave[0], wave[1]) } else { (s.lift.clamp(0.0, 8.0) / size, s.lift.clamp(0.0, 8.0) / size) };
+        let (crest, settle) = if css.is_some() {
+            (wave[0], wave[1])
+        } else {
+            (s.lift.clamp(0.0, 8.0) / size, s.lift.clamp(0.0, 8.0) / size)
+        };
         let (glow_alpha, long_glow_alpha) = match css.as_ref().and_then(|c| c.glow_alpha) {
-            Some(a) => (a, css.as_ref().and_then(|c| c.long_word_glow_alpha).unwrap_or(a)),
+            Some(a) => (
+                a,
+                css.as_ref()
+                    .and_then(|c| c.long_word_glow_alpha)
+                    .unwrap_or(a),
+            ),
             // A look without a glow setting of its own glows only as much as its preset asks:
             // the default look has none.
             None => (glow, glow),
         };
-        let pad = css.as_ref().and_then(|c| c.padding_inline).map_or((0.0, 0.0), |p| (p[0] * rem / 10.0, p[1] * rem / 10.0));
+        let pad = css
+            .as_ref()
+            .and_then(|c| c.padding_inline)
+            .map_or((0.0, 0.0), |p| (p[0] * rem / 10.0, p[1] * rem / 10.0));
         Self {
             font: theme::effective_font(&s.font),
             weight,
@@ -229,7 +262,11 @@ impl Cfg {
             active: crate::preset::paint(&s.sung_color, accent),
             inactive_alpha: s.active_alpha,
             glow: crate::preset::paint(&s.glow_color, accent),
-            glow_rem: if css.is_some() { 0.8 } else { 0.8 * (1.0 + glow) },
+            glow_rem: if css.is_some() {
+                0.8
+            } else {
+                0.8 * (1.0 + glow)
+            },
             scale: 0.95,
             active_scale: s.active_scale.max(1.0),
             padding: rem * 2.0 * (s.line_gap / 0.6).clamp(0.2, 3.0),
@@ -308,7 +345,10 @@ struct Group {
 
 #[derive(Clone)]
 enum DecoBody {
-    Timed { words: Vec<Word>, groups: Vec<Group> },
+    Timed {
+        words: Vec<Word>,
+        groups: Vec<Group>,
+    },
     Text(String, FontId),
 }
 
@@ -372,13 +412,23 @@ fn split_part(p: &Part) -> Vec<Tok> {
             _ => chunks.push((c.to_string(), ws)),
         }
     }
-    let total: usize = chunks.iter().filter(|(_, w)| !*w).map(|(s, _)| s.chars().count()).sum();
+    let total: usize = chunks
+        .iter()
+        .filter(|(_, w)| !*w)
+        .map(|(s, _)| s.chars().count())
+        .sum();
     let mut cursor = 0usize;
     chunks
         .into_iter()
         .map(|(text, space)| {
             if space {
-                return Tok { text, start: 0.0, dur: 0.0, bg: p.bg, space: true };
+                return Tok {
+                    text,
+                    start: 0.0,
+                    dur: 0.0,
+                    bg: p.bg,
+                    space: true,
+                };
             }
             let n = text.chars().count();
             let (start_ms, end_ms) = if total == 0 {
@@ -390,7 +440,13 @@ fn split_part(p: &Part) -> Vec<Tok> {
                 )
             };
             cursor += n;
-            Tok { text, start: start_ms / 1000.0, dur: (end_ms - start_ms) / 1000.0, bg: p.bg, space: false }
+            Tok {
+                text,
+                start: start_ms / 1000.0,
+                dur: (end_ms - start_ms) / 1000.0,
+                bg: p.bg,
+                space: false,
+            }
         })
         .collect()
 }
@@ -410,7 +466,12 @@ fn line_synced_parts(l: &Line) -> Vec<Part> {
     }
     for (text, ws) in chunks {
         let start = l.start + (word as f64 * LINE_SYNC_DELAY * 1000.0) as i32;
-        out.push(Part { start, dur: 0, text, bg: false });
+        out.push(Part {
+            start,
+            dur: 0,
+            text,
+            bg: false,
+        });
         if !ws {
             word += 1;
         }
@@ -433,11 +494,21 @@ struct Flow {
 /// Lay out tokens the way inline formatting does it in the extension: groups between
 /// spaces don't break (unless long), spaces do.
 fn text_size(fonts: &mut FontsView<'_>, s: &str, font: &FontId) -> Vec2 {
-    fonts.layout_no_wrap(s.to_owned(), font.clone(), Color32::WHITE).size()
+    fonts
+        .layout_no_wrap(s.to_owned(), font.clone(), Color32::WHITE)
+        .size()
 }
 
 /// `rtl`: the line reads right to left, so each row is laid out from the right.
-fn flow(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32, line_h: f32, align: Align, rtl: bool) -> Flow {
+fn flow(
+    fonts: &mut FontsView<'_>,
+    toks: Vec<Tok>,
+    font: &FontId,
+    max_w: f32,
+    line_h: f32,
+    align: Align,
+    rtl: bool,
+) -> Flow {
     // `groupTokensByWord`
     enum Item {
         Space,
@@ -448,14 +519,25 @@ fn flow(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32, li
     // spaces to break at) is split into its characters, sharing its time, so it can wrap.
     let toks = toks.into_iter().flat_map(|t| {
         // Not right-to-left words either: their letters, laid out one by one, would read backwards.
-        if t.space || joining_script(&t.text) || crate::bidi::has_rtl(&t.text) || t.text.chars().count() < 2 || text_size(fonts, &t.text, font).x <= max_w {
+        if t.space
+            || joining_script(&t.text)
+            || crate::bidi::has_rtl(&t.text)
+            || t.text.chars().count() < 2
+            || text_size(fonts, &t.text, font).x <= max_w
+        {
             return vec![t];
         }
         let n = t.text.chars().count();
         t.text
             .chars()
             .enumerate()
-            .map(|(i, c)| Tok { text: c.to_string(), start: t.start + t.dur * i as f64 / n as f64, dur: t.dur / n as f64, bg: t.bg, space: false })
+            .map(|(i, c)| Tok {
+                text: c.to_string(),
+                start: t.start + t.dur * i as f64 / n as f64,
+                dur: t.dur / n as f64,
+                bg: t.bg,
+                space: false,
+            })
             .collect()
     });
     for t in toks {
@@ -482,7 +564,10 @@ fn flow(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32, li
                 let long = text.chars().count() > LONG_GROUP_CHARS;
                 let rtl_group = crate::bidi::has_rtl(&text);
                 let letters = !joining_script(&text) && !rtl_group;
-                let sizes: Vec<Vec2> = toks.iter().map(|t| text_size(fonts, &t.text, font)).collect();
+                let sizes: Vec<Vec2> = toks
+                    .iter()
+                    .map(|t| text_size(fonts, &t.text, font))
+                    .collect();
                 let w: f32 = sizes.iter().map(|s| s.x).sum();
                 let sp = if pending_space { space_w } else { 0.0 };
                 pending_space = false;
@@ -522,7 +607,11 @@ fn flow(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32, li
                     x += size.x;
                     rows[row].1 = x;
                 }
-                groups.push(Group { first, words: first..words.len(), wobbles: !long });
+                groups.push(Group {
+                    first,
+                    words: first..words.len(),
+                    wobbles: !long,
+                });
             }
         }
     }
@@ -544,8 +633,14 @@ fn flow(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32, li
                 j += 1;
             }
             if j > i + 1 {
-                let lo = row[i..j].iter().map(|w| w.pos.x).fold(f32::INFINITY, f32::min);
-                let hi = row[i..j].iter().map(|w| w.pos.x + w.w).fold(f32::NEG_INFINITY, f32::max);
+                let lo = row[i..j]
+                    .iter()
+                    .map(|w| w.pos.x)
+                    .fold(f32::INFINITY, f32::min);
+                let hi = row[i..j]
+                    .iter()
+                    .map(|w| w.pos.x + w.w)
+                    .fold(f32::NEG_INFINITY, f32::max);
                 for w in &mut row[i..j] {
                     w.pos.x = lo + hi - w.pos.x - w.w;
                 }
@@ -557,15 +652,28 @@ fn flow(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32, li
     if align != Align::Left {
         for (r, &(first, rw)) in rows.iter().enumerate() {
             let end = rows.get(r + 1).map_or(words.len(), |n| n.0);
-            let shift = if align == Align::Right { max_w - rw } else { (max_w - rw) * 0.5 };
+            let shift = if align == Align::Right {
+                max_w - rw
+            } else {
+                (max_w - rw) * 0.5
+            };
             for w in &mut words[first..end] {
                 w.pos.x += shift.max(0.0);
             }
         }
     }
     let width = rows.iter().map(|r| r.1).fold(0.0, f32::max);
-    let height = if words.is_empty() { 0.0 } else { (row + 1) as f32 * line_h };
-    Flow { words, groups, height, width }
+    let height = if words.is_empty() {
+        0.0
+    } else {
+        (row + 1) as f32 * line_h
+    };
+    Flow {
+        words,
+        groups,
+        height,
+        width,
+    }
 }
 
 /// Romanization for a line: timed (from the lyrics) or plain text.
@@ -582,7 +690,16 @@ fn hash<T: std::hash::Hash>(v: T) -> u64 {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_block(fonts: &mut FontsView<'_>, cfg: &Cfg, l: &Line, index: usize, width: f32, roman: Option<Roman>, trans: Option<&str>, agent: Option<&str>) -> Block {
+fn build_block(
+    fonts: &mut FontsView<'_>,
+    cfg: &Cfg,
+    l: &Line,
+    index: usize,
+    width: f32,
+    roman: Option<Roman>,
+    trans: Option<&str>,
+    agent: Option<&str>,
+) -> Block {
     let em = cfg.size;
     let rtl = crate::bidi::rtl_base(&l.text);
     let align = match agent {
@@ -620,14 +737,21 @@ fn build_block(fonts: &mut FontsView<'_>, cfg: &Cfg, l: &Line, index: usize, wid
         block.height = cfg.padding * 2.0 + line_h;
         return block;
     }
-    let parts = if l.parts.is_empty() { line_synced_parts(l) } else { l.parts.clone() };
+    let parts = if l.parts.is_empty() {
+        line_synced_parts(l)
+    } else {
+        l.parts.clone()
+    };
     let toks: Vec<Tok> = parts.iter().flat_map(split_part).collect();
     let (main, bg): (Vec<Tok>, Vec<Tok>) = toks.into_iter().partition(|t| !t.bg);
     let joined = |toks: &[Tok]| toks.iter().map(|t| t.text.as_str()).collect::<String>();
     let font = cfg.main_font(&joined(&main));
     let f = flow(fonts, main, &font, content_w, line_h, align, rtl);
     for w in f.words {
-        block.words.push(Word { pos: w.pos + vec2(0.0, y), ..w });
+        block.words.push(Word {
+            pos: w.pos + vec2(0.0, y),
+            ..w
+        });
     }
     block.groups = f.groups;
     y += f.height;
@@ -638,9 +762,17 @@ fn build_block(fonts: &mut FontsView<'_>, cfg: &Cfg, l: &Line, index: usize, wid
         let font = cfg.bg_font(&joined(&bg));
         let f = flow(fonts, bg, &font, content_w, line_h, align, rtl);
         for w in f.words {
-            block.words.push(Word { pos: w.pos + vec2(0.0, y), group: w.group + g0, ..w });
+            block.words.push(Word {
+                pos: w.pos + vec2(0.0, y),
+                group: w.group + g0,
+                ..w
+            });
         }
-        block.groups.extend(f.groups.into_iter().map(|g| Group { first: g.first + base, words: g.words.start + base..g.words.end + base, ..g }));
+        block.groups.extend(f.groups.into_iter().map(|g| Group {
+            first: g.first + base,
+            words: g.words.start + base..g.words.end + base,
+            ..g
+        }));
         y += f.height;
     }
     let gap = em / 6.0; // margin-top: 8px at 48 px
@@ -654,7 +786,13 @@ fn build_block(fonts: &mut FontsView<'_>, cfg: &Cfg, l: &Line, index: usize, wid
                 let font = cfg.roman_font(text);
                 let lh = fonts.row_height(&font);
                 let f = flow(fonts, toks, &font, inner_w, lh, Align::Left, false);
-                (DecoBody::Timed { words: f.words, groups: f.groups }, vec2(f.width, f.height))
+                (
+                    DecoBody::Timed {
+                        words: f.words,
+                        groups: f.groups,
+                    },
+                    vec2(f.width, f.height),
+                )
             }
             Roman::Text(t) => {
                 let font = cfg.roman_font(t);
@@ -671,10 +809,23 @@ fn build_block(fonts: &mut FontsView<'_>, cfg: &Cfg, l: &Line, index: usize, wid
         let rect = Rect::from_min_size(pos2(x, y), size);
         // Timed words sit inside the pill's padding.
         let body = match body {
-            DecoBody::Timed { words, groups } => DecoBody::Timed { words: words.into_iter().map(|w| Word { pos: w.pos + rect.min.to_vec2() + pad + vec2(1.0, 1.0), ..w }).collect(), groups },
+            DecoBody::Timed { words, groups } => DecoBody::Timed {
+                words: words
+                    .into_iter()
+                    .map(|w| Word {
+                        pos: w.pos + rect.min.to_vec2() + pad + vec2(1.0, 1.0),
+                        ..w
+                    })
+                    .collect(),
+                groups,
+            },
             b => b,
         };
-        block.decos.push(Deco { body, rect, pill: true });
+        block.decos.push(Deco {
+            body,
+            rect,
+            pill: true,
+        });
         y += size.y;
     }
     if let Some(t) = trans {
@@ -686,7 +837,11 @@ fn build_block(fonts: &mut FontsView<'_>, cfg: &Cfg, l: &Line, index: usize, wid
             Align::Right => content_w - g.size().x,
             Align::Center => (content_w - g.size().x) * 0.5,
         };
-        block.decos.push(Deco { body: DecoBody::Text(t.to_owned(), font), rect: Rect::from_min_size(pos2(x, y), g.size()), pill: false });
+        block.decos.push(Deco {
+            body: DecoBody::Text(t.to_owned(), font),
+            rect: Rect::from_min_size(pos2(x, y), g.size()),
+            pill: false,
+        });
         y += g.size().y;
     }
     block.height = y + cfg.padding;
@@ -752,10 +907,24 @@ impl Trans {
 
     fn set(&mut self, to: f32, now: f64, dur: f64, delay: f64) {
         if !self.init {
-            *self = Trans { from: to, to, start: now, dur, delay, init: true };
+            *self = Trans {
+                from: to,
+                to,
+                start: now,
+                dur,
+                delay,
+                init: true,
+            };
         } else if (to - self.to).abs() > 1e-4 {
             let from = self.value(now);
-            *self = Trans { from, to, start: now, dur, delay, init: true };
+            *self = Trans {
+                from,
+                to,
+                start: now,
+                dur,
+                delay,
+                init: true,
+            };
         }
     }
 
@@ -829,7 +998,10 @@ pub struct Out {
 
 impl View {
     pub fn reset(&mut self) {
-        *self = Self { glow: std::mem::take(&mut self.glow), ..Default::default() };
+        *self = Self {
+            glow: std::mem::take(&mut self.glow),
+            ..Default::default()
+        };
     }
 
     /// Called every frame: once the view isn't drawn (another tab or page), its glows,
@@ -847,20 +1019,60 @@ impl View {
 
     /// CSS `text-shadow: 0 0 <blur>` for a laid-out text at `at`: the same Gaussian the
     /// lyric glow uses (σ = blur / 2), as a white mask to tint when painting.
-    pub fn text_glow(&mut self, ctx: &egui::Context, g: Arc<Galley>, at: Pos2, blur: f32) -> Option<(TextureId, Rect, Rect)> {
+    pub fn text_glow(
+        &mut self,
+        ctx: &egui::Context,
+        g: Arc<Galley>,
+        at: Pos2,
+        blur: f32,
+    ) -> Option<(TextureId, Rect, Rect)> {
         let atlas = ctx.fonts(|fv| fv.font_image_size());
         let ppp = ctx.pixels_per_point();
         // Cached per position, so a moved or resized view re-renders it.
-        let key = (hash(("text-glow", at.x.round() as i32, at.y.round() as i32, g.job.text.as_str())), usize::MAX);
-        self.glow.blurred_line(ctx, key, blur / 2.0, &[], &[(g, at, 1.0)], &[], 1.0, atlas, ppp)
+        let key = (
+            hash((
+                "text-glow",
+                at.x.round() as i32,
+                at.y.round() as i32,
+                g.job.text.as_str(),
+            )),
+            usize::MAX,
+        );
+        self.glow.blurred_line(
+            ctx,
+            key,
+            blur / 2.0,
+            &[],
+            &[(g, at, 1.0)],
+            &[],
+            1.0,
+            atlas,
+            ppp,
+        )
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, f: Frame) -> Out {
         let rect = f.rect;
         let ctx = ui.ctx().clone();
         self.shown_pass = ctx.cumulative_pass_nr();
-        let cfg = Cfg::new(f.style, f.accent, rect.width(), ctx.content_rect().width(), f.centered, f.scale);
-        let layout_key = hash((f.key, rect.width().round() as i32, cfg.size.to_bits(), cfg.padding.to_bits(), cfg.max_scale().to_bits(), cfg.centered, &cfg.font, cfg.weight as u8));
+        let cfg = Cfg::new(
+            f.style,
+            f.accent,
+            rect.width(),
+            ctx.content_rect().width(),
+            f.centered,
+            f.scale,
+        );
+        let layout_key = hash((
+            f.key,
+            rect.width().round() as i32,
+            cfg.size.to_bits(),
+            cfg.padding.to_bits(),
+            cfg.max_scale().to_bits(),
+            cfg.centered,
+            &cfg.font,
+            cfg.weight as u8,
+        ));
         if self.layout.as_ref().is_none_or(|l| l.key != layout_key) {
             self.relayout(ui, &cfg, &f, layout_key, rect);
         }
@@ -870,8 +1082,14 @@ impl View {
         let lines_n = layout.blocks.iter().filter(|b| b.line.is_some()).count();
 
         // Clock: the extension shows lyrics this far ahead of the media time.
-        let t = f.t + if richsync { RICHSYNC_OFFSET } else { LINE_OFFSET };
-        let jumped = (t - self.last_t - (f.now - self.last_wall)).abs() > TIME_JUMP || self.last_wall == 0.0;
+        let t = f.t
+            + if richsync {
+                RICHSYNC_OFFSET
+            } else {
+                LINE_OFFSET
+            };
+        let jumped =
+            (t - self.last_t - (f.now - self.last_wall)).abs() > TIME_JUMP || self.last_wall == 0.0;
         self.last_t = t;
         self.last_wall = f.now;
 
@@ -880,7 +1098,11 @@ impl View {
         let mut animating = false;
         for i in 0..lines_n {
             let b = &layout.blocks[i];
-            let next = layout.blocks.get(i + 1).filter(|n| n.line.is_some()).map_or(f64::INFINITY, |n| n.start);
+            let next = layout
+                .blocks
+                .get(i + 1)
+                .filter(|n| n.line.is_some())
+                .map_or(f64::INFINITY, |n| n.start);
             let end = next.max(b.start + b.dur + 0.05);
             let st = &mut self.states[i];
             let selected = t + early >= b.start && t < end;
@@ -890,12 +1112,19 @@ impl View {
             } else if !selected && st.selected {
                 st.selected = false;
                 let stale = end + FADE_OUT + 0.05;
-                st.exit = if (f.playing || jumped) && t <= stale { Some(f.now) } else { None };
+                st.exit = if (f.playing || jumped) && t <= stale {
+                    Some(f.now)
+                } else {
+                    None
+                };
                 st.exit_t = t;
             } else if !selected && jumped {
                 st.exit = None;
             }
-            if st.exit.is_some_and(|e| f.now - e > FADE_OUT.max(SCALE_DURATION)) {
+            if st
+                .exit
+                .is_some_and(|e| f.now - e > FADE_OUT.max(SCALE_DURATION))
+            {
                 st.exit = None;
             }
             animating |= st.exit.is_some();
@@ -911,8 +1140,14 @@ impl View {
         self.was_user = user;
         for i in 0..lines_n {
             let b = &layout.blocks[i];
-            let next = layout.blocks.get(i + 1).filter(|n| n.line.is_some()).map_or(f64::INFINITY, |n| n.start);
-            if scroll_time >= b.start - EARLY_SCROLL && (scroll_time < next || scroll_time < b.start + b.dur) {
+            let next = layout
+                .blocks
+                .get(i + 1)
+                .filter(|n| n.line.is_some())
+                .map_or(f64::INFINITY, |n| n.start);
+            if scroll_time >= b.start - EARLY_SCROLL
+                && (scroll_time < next || scroll_time < b.start + b.dur)
+            {
                 active.push(i);
                 if !self.last_scroll.contains(&i) && scroll_time >= b.start {
                     new_lyric = true;
@@ -922,7 +1157,9 @@ impl View {
         let active_real = !active.is_empty();
         let last_sung = (0..lines_n).rev().find(|&i| !layout.blocks[i].instrumental);
         let credits = layout.blocks.iter().position(|b| b.credits.is_some());
-        let credits_focused = credits.is_some() && last_sung.is_some_and(|i| scroll_time >= layout.blocks[i].start + layout.blocks[i].dur);
+        let credits_focused = credits.is_some()
+            && last_sung
+                .is_some_and(|i| scroll_time >= layout.blocks[i].start + layout.blocks[i].dur);
         if credits_focused != self.credits_focused {
             self.credits_focused = credits_focused;
             new_lyric = true;
@@ -936,14 +1173,23 @@ impl View {
             if b.height <= view_h || scroll_time < b.start {
                 return None;
             }
-            let mut timed = b.words.iter().filter(|w| !w.line_synced && !w.bg).peekable();
+            let mut timed = b
+                .words
+                .iter()
+                .filter(|w| !w.line_synced && !w.bg)
+                .peekable();
             Some(if timed.peek().is_none() {
                 b.height * ((scroll_time - b.start) / b.dur.max(0.001)).clamp(0.0, 1.0) as f32
             } else {
-                timed.filter(|w| w.start <= scroll_time).map(|w| w.pos.y).fold(0.0, f32::max)
+                timed
+                    .filter(|w| w.start <= scroll_time)
+                    .map(|w| w.pos.y)
+                    .fold(0.0, f32::max)
             })
         };
-        let page = active.last().and_then(|&i| sung_y(i).map(|y| (i, (y / line_h) as i32)));
+        let page = active
+            .last()
+            .and_then(|&i| sung_y(i).map(|y| (i, (y / line_h) as i32)));
         if page != self.page {
             self.page = page;
             new_lyric |= page.is_some();
@@ -956,17 +1202,37 @@ impl View {
             }
             let offset = view_h * cfg.target_ratio;
             let last = *active.last().unwrap();
-            let sung: Vec<usize> = active.iter().copied().enumerate().filter(|&(k, i)| scroll_time < layout.blocks[i].start + layout.blocks[i].dur - ENDING_THRESHOLD || k == active.len() - 1).map(|(_, i)| i).collect();
+            let sung: Vec<usize> = active
+                .iter()
+                .copied()
+                .enumerate()
+                .filter(|&(k, i)| {
+                    scroll_time < layout.blocks[i].start + layout.blocks[i].dur - ENDING_THRESHOLD
+                        || k == active.len() - 1
+                })
+                .map(|(_, i)| i)
+                .collect();
             let anchor = sung
                 .iter()
                 .rev()
-                .find(|&&i| layout.blocks[i].start <= scroll_time && scroll_time < layout.blocks[i].start + layout.blocks[i].dur)
-                .or_else(|| sung.iter().rev().find(|&&i| layout.blocks[i].start <= scroll_time))
+                .find(|&&i| {
+                    layout.blocks[i].start <= scroll_time
+                        && scroll_time < layout.blocks[i].start + layout.blocks[i].dur
+                })
+                .or_else(|| {
+                    sung.iter()
+                        .rev()
+                        .find(|&&i| layout.blocks[i].start <= scroll_time)
+                })
                 .copied()
                 .unwrap_or(sung[0]);
             // `computeActiveLinesScrollTop`
             let (first, lastl) = (sung[0], *sung.last().unwrap());
-            let centre = sung.iter().map(|&i| pos(i) + layout.blocks[i].height / 2.0).sum::<f32>() / sung.len() as f32;
+            let centre = sung
+                .iter()
+                .map(|&i| pos(i) + layout.blocks[i].height / 2.0)
+                .sum::<f32>()
+                / sung.len() as f32;
             let h = |i: usize| layout.blocks[i].height;
             let mut top = centre - offset;
             top = top.max(pos(lastl) + h(lastl) - view_h);
@@ -985,7 +1251,11 @@ impl View {
                 self.scroll_top = top;
                 self.scroll_set = true;
             } else if (top - self.scroll_top).abs() > 2.0 {
-                self.scrolls.push(ScrollAnim { start: f.now, delta: top - self.scroll_top, active: last });
+                self.scrolls.push(ScrollAnim {
+                    start: f.now,
+                    delta: top - self.scroll_top,
+                    active: last,
+                });
                 self.scroll_top = top;
             }
             self.last_scroll = active.clone();
@@ -993,7 +1263,11 @@ impl View {
 
         // Reader scrolling.
         let hovered = ui.rect_contains_pointer(rect);
-        let wheel = if hovered { ui.input(|i| i.smooth_scroll_delta.y) } else { 0.0 };
+        let wheel = if hovered {
+            ui.input(|i| i.smooth_scroll_delta.y)
+        } else {
+            0.0
+        };
         if wheel != 0.0 {
             self.scroll_top = (self.scroll_top - wheel).clamp(0.0, max_scroll);
             self.user_until = f.now + USER_SCROLL_RESUME;
@@ -1011,7 +1285,10 @@ impl View {
 
         // ---- paint
         let painter = ui.painter_at(rect);
-        let first_shape = ctx.graphics(|g| g.get(painter.layer_id()).map_or(ShapeIdx(0), |l| l.next_idx()));
+        let first_shape = ctx.graphics(|g| {
+            g.get(painter.layer_id())
+                .map_or(ShapeIdx(0), |l| l.next_idx())
+        });
         let origin_y = rect.top() - self.scroll_top + layout.pad_top;
         let x0 = rect.left() + cfg.pad.0;
         let line_w = rect.width() - cfg.pad.0 - cfg.pad.1;
@@ -1021,7 +1298,9 @@ impl View {
         let active_line = active.last().copied();
         let first_active = active.first().copied().filter(|_| active_real);
         let mut glow_work: Vec<GlowJob> = Vec::new();
-        let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p));
+        let pointer = ui
+            .input(|i| i.pointer.hover_pos())
+            .filter(|p| rect.contains(*p));
 
         for (i, b) in layout.blocks.iter().enumerate() {
             let mut dy = 0.0;
@@ -1048,9 +1327,27 @@ impl View {
                 let a = if credits_focused { 0.85 } else { 0.2 };
                 let a = theme::anim(&ctx, ("lyr-credits", f.key), a, 0.35);
                 let o = transform_origin(block_rect, b.align, content.x);
-                let g = ctx.fonts_mut(|fv| fv.layout(text.clone(), font.clone(), Color32::WHITE, line_w - cfg.size * 0.5));
-                let xf = Xf { origin: o, scale: cfg.scale, content };
-                paint_galley(&painter, &g, pos2(0.0, cfg.padding), &xf, theme::with_alpha(Color32::WHITE, a), atlas);
+                let g = ctx.fonts_mut(|fv| {
+                    fv.layout(
+                        text.clone(),
+                        font.clone(),
+                        Color32::WHITE,
+                        line_w - cfg.size * 0.5,
+                    )
+                });
+                let xf = Xf {
+                    origin: o,
+                    scale: cfg.scale,
+                    content,
+                };
+                paint_galley(
+                    &painter,
+                    &g,
+                    pos2(0.0, cfg.padding),
+                    &xf,
+                    theme::with_alpha(Color32::WHITE, a),
+                    atlas,
+                );
                 continue;
             }
             let li = b.line.unwrap();
@@ -1079,18 +1376,26 @@ impl View {
                 } else {
                     let o = css.opacity_transition.unwrap_or([0.0, 0.0]);
                     let fl = css.filter_transition.unwrap_or([0.0, 0.0]);
-                    ((line_ms * o[0] as f64, o[1] as f64), (line_ms * fl[0] as f64, fl[1] as f64))
+                    (
+                        (line_ms * o[0] as f64, o[1] as f64),
+                        (line_ms * fl[0] as f64, fl[1] as f64),
+                    )
                 };
                 let s = &mut self.states[i];
                 s.opacity.set(target.0, f.now, op_t.0, op_t.1);
                 s.blur.set(target.1, f.now, blur_t.0, blur_t.1);
                 animating |= s.opacity.moving(f.now) || s.blur.moving(f.now);
-                (cfg.inactive_alpha, s.opacity.value(f.now), s.blur.value(f.now))
+                (
+                    cfg.inactive_alpha,
+                    s.opacity.value(f.now),
+                    s.blur.value(f.now),
+                )
             } else {
                 let rel = active_line.map_or(1, |a| i as isize - a as isize);
                 let past = rel < 0;
                 let dist = rel.unsigned_abs() as f32;
-                let upcoming = (cfg.upcoming_alpha - dist.min(6.0) * cfg.falloff).max(cfg.min_alpha.min(cfg.upcoming_alpha));
+                let upcoming = (cfg.upcoming_alpha - dist.min(6.0) * cfg.falloff)
+                    .max(cfg.min_alpha.min(cfg.upcoming_alpha));
                 let reveal = theme::anim_bool(&ctx, "lyr-reveal", user, 0.3);
                 let dim = if sung_now || rel == 0 {
                     cfg.inactive_alpha
@@ -1105,7 +1410,11 @@ impl View {
                     BlurScope::Past => past,
                     BlurScope::Upcoming => !past || reveal > 0.0,
                 };
-                let target = if cfg.blur > 0.0 && blur_on && !sung_now && rel != 0 { (cfg.blur * (1.0 + 0.35 * (dist - 1.0).clamp(0.0, 3.0))).min(9.0) } else { 0.0 };
+                let target = if cfg.blur > 0.0 && blur_on && !sung_now && rel != 0 {
+                    (cfg.blur * (1.0 + 0.35 * (dist - 1.0).clamp(0.0, 3.0))).min(9.0)
+                } else {
+                    0.0
+                };
                 let s = &mut self.states[i];
                 s.blur.set(target, f.now, 0.35, 0.0);
                 animating |= s.blur.moving(f.now);
@@ -1116,9 +1425,17 @@ impl View {
             // a theme's hover scale on lines not being sung.
             let mut scale = cfg.scale;
             if st.selected && t >= b.start {
-                scale = lerp(cfg.scale, cfg.active_scale, EASE.at(((t - b.start) / SCALE_DURATION) as f32));
+                scale = lerp(
+                    cfg.scale,
+                    cfg.active_scale,
+                    EASE.at(((t - b.start) / SCALE_DURATION) as f32),
+                );
             } else if let Some(e) = st.exit {
-                scale = lerp(cfg.active_scale, cfg.scale, EASE.at(((f.now - e) / SCALE_DURATION) as f32));
+                scale = lerp(
+                    cfg.active_scale,
+                    cfg.scale,
+                    EASE.at(((f.now - e) / SCALE_DURATION) as f32),
+                );
             } else if let Some(h) = cfg.css.as_ref().and_then(|c| c.hover_scale) {
                 let k = theme::anim_bool(&ctx, ("lyr-hover", f.key, i), hovered, 0.3);
                 scale = lerp(cfg.scale, h, EASE.at(k));
@@ -1127,7 +1444,11 @@ impl View {
                 animating = true;
             }
             let origin = transform_origin(block_rect, b.align, content.x);
-            let xf = Xf { origin, scale, content };
+            let xf = Xf {
+                origin,
+                scale,
+                content,
+            };
 
             let text_lit = if let Some(e) = st.exit {
                 1.0 - EASE.at(((f.now - e) / FADE_OUT) as f32)
@@ -1146,7 +1467,9 @@ impl View {
                     .decos
                     .iter()
                     .flat_map(|d| match &d.body {
-                        DecoBody::Timed { words, .. } => words.iter().map(|w| (w, dim)).collect::<Vec<_>>(),
+                        DecoBody::Timed { words, .. } => {
+                            words.iter().map(|w| (w, dim)).collect::<Vec<_>>()
+                        }
                         DecoBody::Text(..) => vec![],
                     })
                     .collect();
@@ -1155,43 +1478,124 @@ impl View {
                     .iter()
                     .filter_map(|d| match &d.body {
                         DecoBody::Text(text, font) => {
-                            let g = ctx.fonts_mut(|fv| fv.layout(text.clone(), font.clone(), Color32::WHITE, d.rect.width() + 1.0));
-                            let pad = if d.pill { vec2(cfg.rem() * 0.75 + 1.0, cfg.rem() * 0.25 + 1.0) } else { Vec2::ZERO };
+                            let g = ctx.fonts_mut(|fv| {
+                                fv.layout(
+                                    text.clone(),
+                                    font.clone(),
+                                    Color32::WHITE,
+                                    d.rect.width() + 1.0,
+                                )
+                            });
+                            let pad = if d.pill {
+                                vec2(cfg.rem() * 0.75 + 1.0, cfg.rem() * 0.25 + 1.0)
+                            } else {
+                                Vec2::ZERO
+                            };
                             Some((g, d.rect.min + pad, text_alpha))
                         }
                         DecoBody::Timed { .. } => None,
                     })
                     .collect();
-                let words: Vec<(&Word, f32)> = b.words.iter().map(|w| (w, if w.bg { dim * 0.78 } else { dim })).chain(deco_words).collect();
+                let words: Vec<(&Word, f32)> = b
+                    .words
+                    .iter()
+                    .map(|w| (w, if w.bg { dim * 0.78 } else { dim }))
+                    .chain(deco_words)
+                    .collect();
                 // The romanization pill is part of the line, so it's blurred with it.
-                let pills: Vec<(Rect, f32)> = b.decos.iter().filter(|d| d.pill).map(|d| (d.rect, cfg.rem())).collect();
-                if let Some((tex, rr, uv)) = self.glow.blurred_line(&ctx, (f.key, i), r, &words, &texts, &pills, scale, atlas, ppp) {
+                let pills: Vec<(Rect, f32)> = b
+                    .decos
+                    .iter()
+                    .filter(|d| d.pill)
+                    .map(|d| (d.rect, cfg.rem()))
+                    .collect();
+                if let Some((tex, rr, uv)) = self.glow.blurred_line(
+                    &ctx,
+                    (f.key, i),
+                    r,
+                    &words,
+                    &texts,
+                    &pills,
+                    scale,
+                    atlas,
+                    ppp,
+                ) {
                     // Rendered at the line's scale; snapped so it lands 1:1 on screen pixels.
                     let to = xf.rect(rr);
                     let snapped = (to.min.to_vec2() * ppp).round() / ppp;
-                    painter.image(tex, to.translate(snapped - to.min.to_vec2()), uv, theme::with_alpha(Color32::WHITE, opacity));
+                    painter.image(
+                        tex,
+                        to.translate(snapped - to.min.to_vec2()),
+                        uv,
+                        theme::with_alpha(Color32::WHITE, opacity),
+                    );
                 }
                 animating |= st.exit.is_some();
             } else {
                 let lit = LitState::new(&cfg, st, t, f.now, sung_now || st.selected);
-                paint_words(&painter, &ctx, &cfg, &b.words, &b.groups, &xf, &lit, dim, opacity, atlas, &mut glow_work, (f.key, i, 0));
+                paint_words(
+                    &painter,
+                    &ctx,
+                    &cfg,
+                    &b.words,
+                    &b.groups,
+                    &xf,
+                    &lit,
+                    dim,
+                    opacity,
+                    atlas,
+                    &mut glow_work,
+                    (f.key, i, 0),
+                );
                 for (k, d) in b.decos.iter().enumerate() {
                     let dxf = xf;
                     let a = opacity;
                     if d.pill {
                         let r = dxf.rect(d.rect);
                         let radius = (cfg.rem() * scale).min(255.0) as u8;
-                        painter.rect(r, radius, theme::with_alpha(Color32::WHITE, 0.05 * a), egui::Stroke::new(1.0, theme::with_alpha(Color32::WHITE, 0.1 * a)), egui::StrokeKind::Inside);
+                        painter.rect(
+                            r,
+                            radius,
+                            theme::with_alpha(Color32::WHITE, 0.05 * a),
+                            egui::Stroke::new(1.0, theme::with_alpha(Color32::WHITE, 0.1 * a)),
+                            egui::StrokeKind::Inside,
+                        );
                     }
                     match &d.body {
                         DecoBody::Timed { words, groups } => {
-                            paint_words(&painter, &ctx, &cfg, words, groups, &dxf, &lit, dim, a, atlas, &mut glow_work, (f.key, i, k as u32 + 1));
+                            paint_words(
+                                &painter,
+                                &ctx,
+                                &cfg,
+                                words,
+                                groups,
+                                &dxf,
+                                &lit,
+                                dim,
+                                a,
+                                atlas,
+                                &mut glow_work,
+                                (f.key, i, k as u32 + 1),
+                            );
                         }
                         DecoBody::Text(text, font) => {
                             let wrap = d.rect.width() + 1.0;
-                            let g = ctx.fonts_mut(|fv| fv.layout(text.clone(), font.clone(), Color32::WHITE, wrap));
-                            let pad = if d.pill { vec2(cfg.rem() * 0.75 + 1.0, cfg.rem() * 0.25 + 1.0) } else { Vec2::ZERO };
-                            paint_galley(&painter, &g, d.rect.min + pad, &dxf, theme::with_alpha(Color32::WHITE, text_alpha * a), atlas);
+                            let g = ctx.fonts_mut(|fv| {
+                                fv.layout(text.clone(), font.clone(), Color32::WHITE, wrap)
+                            });
+                            let pad = if d.pill {
+                                vec2(cfg.rem() * 0.75 + 1.0, cfg.rem() * 0.25 + 1.0)
+                            } else {
+                                Vec2::ZERO
+                            };
+                            paint_galley(
+                                &painter,
+                                &g,
+                                d.rect.min + pad,
+                                &dxf,
+                                theme::with_alpha(Color32::WHITE, text_alpha * a),
+                                atlas,
+                            );
                         }
                     }
                 }
@@ -1201,7 +1605,11 @@ impl View {
             // Click a line to seek to it (the extension seeks to the line's time).
             let hit = block_rect.intersect(rect);
             if hit.is_positive() {
-                let resp = ui.interact(hit, ui.scope_id().with(("lyr-line", f.key, i)), egui::Sense::click());
+                let resp = ui.interact(
+                    hit,
+                    ui.scope_id().with(("lyr-line", f.key, i)),
+                    egui::Sense::click(),
+                );
                 if resp.clicked() && f.lyrics.sync != Sync::None {
                     seek = Some(f.lyrics.lines[li].start as f64 / 1000.0);
                 }
@@ -1217,7 +1625,11 @@ impl View {
         if f.playing {
             animating = true;
         }
-        Out { seek, animating, user_scrolling: user }
+        Out {
+            seek,
+            animating,
+            user_scrolling: user,
+        }
     }
 
     fn relayout(&mut self, ui: &mut egui::Ui, cfg: &Cfg, f: &Frame, key: u64, rect: Rect) {
@@ -1229,7 +1641,11 @@ impl View {
                 .iter()
                 .enumerate()
                 .map(|(i, l)| {
-                    let agent = if l.instrumental { nearest_agent(lyrics, i) } else { l.agent.clone() };
+                    let agent = if l.instrumental {
+                        nearest_agent(lyrics, i)
+                    } else {
+                        l.agent.clone()
+                    };
                     let roman = f.roman.get(i).and_then(|r| r.as_ref()).map(|r| match r {
                         Roman::Timed(p, t) => Roman::Timed(p, t),
                         Roman::Text(t) => Roman::Text(t),
@@ -1241,15 +1657,36 @@ impl View {
         });
         if !lyrics.songwriters.is_empty() {
             let names = &lyrics.songwriters;
-            let text = if names.len() > 1 { format!("Written by {} & {}", names[..names.len() - 1].join(", "), names[names.len() - 1]) } else { format!("Written by {}", names[0]) };
+            let text = if names.len() > 1 {
+                format!(
+                    "Written by {} & {}",
+                    names[..names.len() - 1].join(", "),
+                    names[names.len() - 1]
+                )
+            } else {
+                format!("Written by {}", names[0])
+            };
             let font = theme::regular((cfg.size * 0.4).max(12.0));
-            let h = ui.ctx().fonts_mut(|fv| fv.layout(text.clone(), font.clone(), Color32::WHITE, width - cfg.size * 0.5).size().y);
+            let h = ui.ctx().fonts_mut(|fv| {
+                fv.layout(
+                    text.clone(),
+                    font.clone(),
+                    Color32::WHITE,
+                    width - cfg.size * 0.5,
+                )
+                .size()
+                .y
+            });
             blocks.push(Block {
                 line: None,
                 start: 0.0,
                 dur: 0.0,
                 instrumental: false,
-                align: if cfg.centered { Align::Center } else { Align::Left },
+                align: if cfg.centered {
+                    Align::Center
+                } else {
+                    Align::Left
+                },
                 top: 0.0,
                 height: h + cfg.padding * 2.0,
                 words: vec![],
@@ -1267,14 +1704,34 @@ impl View {
         // `computeScrollPadding`
         let first_h = blocks.first().map_or(0.0, |b| b.height);
         let pad_top = (view_h * cfg.target_ratio - first_h / 2.0).max(0.0);
-        let last_centre = blocks.iter().rev().find(|b| b.line.is_some()).map(|b| b.top + b.height / 2.0);
-        let last_h = blocks.iter().rev().find(|b| b.line.is_some()).map_or(0.0, |b| b.height);
+        let last_centre = blocks
+            .iter()
+            .rev()
+            .find(|b| b.line.is_some())
+            .map(|b| b.top + b.height / 2.0);
+        let last_h = blocks
+            .iter()
+            .rev()
+            .find(|b| b.line.is_some())
+            .map_or(0.0, |b| b.height);
         let content = y;
-        let trailing = blocks.last().filter(|b| b.credits.is_some()).map_or(0.0, |b| b.height) + last_h / 2.0;
+        let trailing = blocks
+            .last()
+            .filter(|b| b.credits.is_some())
+            .map_or(0.0, |b| b.height)
+            + last_h / 2.0;
         let want = last_centre.map_or(view_h, |c| c + view_h * (1.0 - cfg.target_ratio));
-        let pad_bottom = (want - content).max(view_h - content).max(view_h * (1.0 - cfg.target_ratio) - trailing).max(0.0);
+        let pad_bottom = (want - content)
+            .max(view_h - content)
+            .max(view_h * (1.0 - cfg.target_ratio) - trailing)
+            .max(0.0);
         let richsync = lyrics.sync == Sync::Word;
-        let same_song = self.layout.as_ref().is_some_and(|l| l.blocks.len() == blocks.len() && self.states.len() == blocks.len() && l.richsync == richsync && same_lines(l, &blocks));
+        let same_song = self.layout.as_ref().is_some_and(|l| {
+            l.blocks.len() == blocks.len()
+                && self.states.len() == blocks.len()
+                && l.richsync == richsync
+                && same_lines(l, &blocks)
+        });
         if same_song {
             // Decorations arrived (or the window resized): lines slide to their new places.
             let old = self.layout.as_ref().unwrap();
@@ -1288,21 +1745,38 @@ impl View {
             }
         } else {
             let glow = std::mem::take(&mut self.glow);
-            *self = Self { glow, ..Default::default() };
+            *self = Self {
+                glow,
+                ..Default::default()
+            };
             self.states = vec![LineState::default(); blocks.len()];
             self.shifts = vec![Vec::new(); blocks.len()];
         }
-        self.layout = Some(Layout { key, width, blocks, pad_top, content_h: pad_top + content + pad_bottom, richsync });
+        self.layout = Some(Layout {
+            key,
+            width,
+            blocks,
+            pad_top,
+            content_h: pad_top + content + pad_bottom,
+            richsync,
+        });
     }
 }
 
 fn same_lines(l: &Layout, blocks: &[Block]) -> bool {
-    l.blocks.iter().zip(blocks).all(|(a, b)| a.line == b.line && a.start == b.start && a.words.len() == b.words.len())
+    l.blocks
+        .iter()
+        .zip(blocks)
+        .all(|(a, b)| a.line == b.line && a.start == b.start && a.words.len() == b.words.len())
 }
 
 /// `findNearestAgent`: an instrumental break takes the side of the singer nearest it.
 fn nearest_agent(l: &Lyrics, i: usize) -> Option<String> {
-    l.lines[i + 1..].iter().chain(l.lines[..i].iter().rev()).find(|x| !x.instrumental && x.agent.is_some()).and_then(|x| x.agent.clone())
+    l.lines[i + 1..]
+        .iter()
+        .chain(l.lines[..i].iter().rev())
+        .find(|x| !x.instrumental && x.agent.is_some())
+        .and_then(|x| x.agent.clone())
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -1315,7 +1789,11 @@ fn scroll_duration(rel: isize, delta: f32) -> f64 {
     let up = delta < 0.0;
     let above = (rel < 0 && !up) || (rel > 0 && up);
     let i = rel.unsigned_abs() as f64;
-    if above { (750.0 + i.min(6.0) * 20.0) / 1000.0 } else { (750.0 + (i + 2.0).ln() * 80.0 + (i + 1.0) * 20.0) / 1000.0 }
+    if above {
+        (750.0 + i.min(6.0) * 20.0) / 1000.0
+    } else {
+        (750.0 + (i + 2.0).ln() * 80.0 + (i + 1.0) * 20.0) / 1000.0
+    }
 }
 
 fn transform_origin(block: Rect, align: Align, content_left: f32) -> Pos2 {
@@ -1408,7 +1886,13 @@ impl EdgeFade {
         };
         // The part of a polygon on one side of a horizontal line.
         let clip = |poly: &[Vertex], y: f32, keep_below: bool| -> Vec<Vertex> {
-            let inside = |v: &Vertex| if keep_below { v.pos.y >= y } else { v.pos.y <= y };
+            let inside = |v: &Vertex| {
+                if keep_below {
+                    v.pos.y >= y
+                } else {
+                    v.pos.y <= y
+                }
+            };
             let mut out = Vec::with_capacity(poly.len() + 2);
             for i in 0..poly.len() {
                 let (a, b) = (&poly[i], &poly[(i + 1) % poly.len()]);
@@ -1423,9 +1907,16 @@ impl EdgeFade {
         };
         let mut out = Mesh::with_texture(m.texture_id);
         for tri in m.indices.as_chunks::<3>().0 {
-            let poly = [m.vertices[tri[0] as usize], m.vertices[tri[1] as usize], m.vertices[tri[2] as usize]];
+            let poly = [
+                m.vertices[tri[0] as usize],
+                m.vertices[tri[1] as usize],
+                m.vertices[tri[2] as usize],
+            ];
             let lo = poly.iter().map(|v| v.pos.y).fold(f32::INFINITY, f32::min);
-            let hi = poly.iter().map(|v| v.pos.y).fold(f32::NEG_INFINITY, f32::max);
+            let hi = poly
+                .iter()
+                .map(|v| v.pos.y)
+                .fold(f32::NEG_INFINITY, f32::max);
             if hi <= r.top() || lo >= r.bottom() {
                 continue;
             }
@@ -1438,7 +1929,10 @@ impl EdgeFade {
                     continue;
                 }
                 let base = out.vertices.len() as u32;
-                out.vertices.extend(piece.iter().map(|v| Vertex { color: v.color.gamma_multiply(self.k(v.pos.y)), ..*v }));
+                out.vertices.extend(piece.iter().map(|v| Vertex {
+                    color: v.color.gamma_multiply(self.k(v.pos.y)),
+                    ..*v
+                }));
                 for i in 1..piece.len() as u32 - 1 {
                     out.indices.extend([base, base + i, base + i + 1]);
                 }
@@ -1449,7 +1943,14 @@ impl EdgeFade {
 }
 
 /// A laid-out galley drawn through a line transform, as glyph quads on the font texture.
-fn paint_galley(painter: &egui::Painter, g: &Galley, at: Pos2, xf: &Xf, color: Color32, atlas: [usize; 2]) {
+fn paint_galley(
+    painter: &egui::Painter,
+    g: &Galley,
+    at: Pos2,
+    xf: &Xf,
+    color: Color32,
+    atlas: [usize; 2],
+) {
     let mut mesh = Mesh::with_texture(TextureId::default());
     let none: [f32; 0] = [];
     for row in &g.rows {
@@ -1458,10 +1959,19 @@ fn paint_galley(painter: &egui::Painter, g: &Galley, at: Pos2, xf: &Xf, color: C
             if uv.is_nothing() {
                 continue;
             }
-            let r = Rect::from_min_size(at + row.pos.to_vec2() + gl.pos.to_vec2() + uv.offset, uv.size);
+            let r = Rect::from_min_size(
+                at + row.pos.to_vec2() + gl.pos.to_vec2() + uv.offset,
+                uv.size,
+            );
             let uvr = Rect::from_min_max(
-                pos2(uv.min[0] as f32 / atlas[0] as f32, uv.min[1] as f32 / atlas[1] as f32),
-                pos2(uv.max[0] as f32 / atlas[0] as f32, uv.max[1] as f32 / atlas[1] as f32),
+                pos2(
+                    uv.min[0] as f32 / atlas[0] as f32,
+                    uv.min[1] as f32 / atlas[1] as f32,
+                ),
+                pos2(
+                    uv.max[0] as f32 / atlas[0] as f32,
+                    uv.max[1] as f32 / atlas[1] as f32,
+                ),
             );
             push_quad(&mut mesh, xf.rect(r), uvr, color, &|_| 1.0, &none);
         }
@@ -1483,14 +1993,26 @@ struct LitState {
 
 impl LitState {
     fn new(cfg: &Cfg, st: LineState, t: f64, now: f64, live: bool) -> Self {
-        Self { live: live && st.exit.is_none(), exit: st.exit.map(|e| ((now - e) as f32, st.exit_t)), t, fill: cfg.fill }
+        Self {
+            live: live && st.exit.is_none(),
+            exit: st.exit.map(|e| ((now - e) as f32, st.exit_t)),
+            t,
+            fill: cfg.fill,
+        }
     }
 
     fn animating(&self, b: &Block, t: f64) -> bool {
         if self.exit.is_some() {
             return true;
         }
-        self.live && b.words.iter().any(|w| t >= w.start - 0.5 && t < w.start + w.dur.max(0.0) * SWIPE_DURATION + GLOW_MIN.max(w.dur * GLOW_RATIO) + 1.0)
+        self.live
+            && b.words.iter().any(|w| {
+                t >= w.start - 0.5
+                    && t < w.start
+                        + w.dur.max(0.0) * SWIPE_DURATION
+                        + GLOW_MIN.max(w.dur * GLOW_RATIO)
+                        + 1.0
+            })
     }
 }
 
@@ -1508,9 +2030,25 @@ struct WordLook {
 }
 
 fn word_look(w: &Word, lit: &LitState, cfg: &Cfg) -> WordLook {
-    let glow_alpha = if w.long { cfg.long_glow_alpha } else { cfg.glow_alpha };
-    let none = WordLook { opacity: 0.0, start: SWIPE_START.0, end: SWIPE_END.0, glow: 0.0, glow_alpha };
-    let full = |opacity: f32| WordLook { opacity, start: SWIPE_START.1, end: SWIPE_END.1, glow: 0.0, glow_alpha };
+    let glow_alpha = if w.long {
+        cfg.long_glow_alpha
+    } else {
+        cfg.glow_alpha
+    };
+    let none = WordLook {
+        opacity: 0.0,
+        start: SWIPE_START.0,
+        end: SWIPE_END.0,
+        glow: 0.0,
+        glow_alpha,
+    };
+    let full = |opacity: f32| WordLook {
+        opacity,
+        start: SWIPE_START.1,
+        end: SWIPE_END.1,
+        glow: 0.0,
+        glow_alpha,
+    };
     if let Some((since, exit_t)) = lit.exit {
         // Words already sung fade back over 0.5 s; the rest were reset.
         if exit_t < w.start {
@@ -1526,23 +2064,41 @@ fn word_look(w: &Word, lit: &LitState, cfg: &Cfg) -> WordLook {
         return none;
     }
     // `resolveLineGlowSuppression`: a glow colour too faint to see isn't animated at all.
-    let glow_rem = if glow_alpha < GLOW_INVISIBLE { 0.0 } else { cfg.glow_rem * cfg.rem() };
+    let glow_rem = if glow_alpha < GLOW_INVISIBLE {
+        0.0
+    } else {
+        cfg.glow_rem * cfg.rem()
+    };
     match lit.fill {
         Fill::Line | Fill::Word => {
             // Word: a colour flip with a short transition (`data-word-state`);
             // Line: the line-synced fade.
-            let d = if lit.fill == Fill::Word { 0.18 } else { FADE_IN };
+            let d = if lit.fill == Fill::Word {
+                0.18
+            } else {
+                FADE_IN
+            };
             let p = EASE.at((e / d) as f32);
-            WordLook { glow: glow_radius(e, GLOW_MIN, glow_rem), ..full(p) }
+            WordLook {
+                glow: glow_radius(e, GLOW_MIN, glow_rem),
+                ..full(p)
+            }
         }
         Fill::Sweep if w.line_synced => {
             let p = EASE.at((e / FADE_IN) as f32);
-            WordLook { glow: glow_radius(e, GLOW_MIN, glow_rem), ..full(p) }
+            WordLook {
+                glow: glow_radius(e, GLOW_MIN, glow_rem),
+                ..full(p)
+            }
         }
         Fill::Sweep => {
             let d = w.dur.max(0.0);
             let sd = d * SWIPE_DURATION;
-            let p = if sd <= 0.0 { 1.0 } else { ((e + d * SWIPE_LEAD) / sd).clamp(0.0, 1.0) as f32 };
+            let p = if sd <= 0.0 {
+                1.0
+            } else {
+                ((e + d * SWIPE_LEAD) / sd).clamp(0.0, 1.0) as f32
+            };
             WordLook {
                 opacity: 1.0,
                 start: lerp(SWIPE_START.0, SWIPE_START.1, p),
@@ -1579,7 +2135,11 @@ fn letter_waves(n: usize, d: f64, float: f64) -> Vec<(f64, f64)> {
             let dur = (finish - begin).max(0.001);
             let touched = begin - lead;
             let lit = touched + dur;
-            if lit - rise > touched { (touched, (lit - touched) / LETTER_WAVE_CREST as f64) } else { (lit - rise, float) }
+            if lit - rise > touched {
+                (touched, (lit - touched) / LETTER_WAVE_CREST as f64)
+            } else {
+                (lit - rise, float)
+            }
         })
         .collect()
 }
@@ -1632,10 +2192,21 @@ struct GlyphQuad {
 /// letter floats applied, then the group's wobble. Laid out once, at the font's size,
 /// and scaled with the line: a second size would put a second copy of every glyph in
 /// the shared font atlas, which only ever grows.
-fn word_glyphs(ctx: &egui::Context, w: &Word, lit: &LitState, cfg: &Cfg, wob: Option<(f32, f32, f32)>, atlas: [usize; 2]) -> Vec<GlyphQuad> {
+fn word_glyphs(
+    ctx: &egui::Context,
+    w: &Word,
+    lit: &LitState,
+    cfg: &Cfg,
+    wob: Option<(f32, f32, f32)>,
+    atlas: [usize; 2],
+) -> Vec<GlyphQuad> {
     let g = ctx.fonts_mut(|fv| fv.layout_no_wrap(w.text.clone(), w.font.clone(), Color32::WHITE));
     let n: usize = g.rows.iter().map(|r| r.row.glyphs.len()).sum();
-    let waves = if w.letters && lit.live && lit.exit.is_none() { Some(letter_waves(n, w.dur.max(0.0), cfg.wave_duration)) } else { None };
+    let waves = if w.letters && lit.live && lit.exit.is_none() {
+        Some(letter_waves(n, w.dur.max(0.0), cfg.wave_duration))
+    } else {
+        None
+    };
     let e = lit.t - w.start;
     let em = w.font.size;
     let mut out = Vec::with_capacity(n);
@@ -1648,22 +2219,40 @@ fn word_glyphs(ctx: &egui::Context, w: &Word, lit: &LitState, cfg: &Cfg, wob: Op
             if uv.is_nothing() {
                 continue;
             }
-            let mut r = Rect::from_min_size(w.pos + row.pos.to_vec2() + gl.pos.to_vec2() + uv.offset, uv.size);
+            let mut r = Rect::from_min_size(
+                w.pos + row.pos.to_vec2() + gl.pos.to_vec2() + uv.offset,
+                uv.size,
+            );
             if let Some(waves) = &waves {
                 let (lift, s) = letter_float(e, waves[idx], w.long, cfg);
                 // Letters scale about their own centre (`.blyrics--letter` box).
-                let c = pos2(w.pos.x + row.pos.x + gl.pos.x + gl.advance_width * 0.5, r.center().y);
-                r = Rect::from_min_max(c + (r.min - c) * s, c + (r.max - c) * s).translate(vec2(0.0, -lift * em));
+                let c = pos2(
+                    w.pos.x + row.pos.x + gl.pos.x + gl.advance_width * 0.5,
+                    r.center().y,
+                );
+                r = Rect::from_min_max(c + (r.min - c) * s, c + (r.max - c) * s)
+                    .translate(vec2(0.0, -lift * em));
             }
             if let Some((cx, tx, sx)) = wob {
                 let f = |x: f32| cx + (x - cx) * sx + tx;
                 r = Rect::from_x_y_ranges(f(r.left())..=f(r.right()), r.y_range());
             }
             let uvr = Rect::from_min_max(
-                pos2(uv.min[0] as f32 / atlas[0] as f32, uv.min[1] as f32 / atlas[1] as f32),
-                pos2(uv.max[0] as f32 / atlas[0] as f32, uv.max[1] as f32 / atlas[1] as f32),
+                pos2(
+                    uv.min[0] as f32 / atlas[0] as f32,
+                    uv.min[1] as f32 / atlas[1] as f32,
+                ),
+                pos2(
+                    uv.max[0] as f32 / atlas[0] as f32,
+                    uv.max[1] as f32 / atlas[1] as f32,
+                ),
             );
-            out.push(GlyphQuad { rect: r, uv: uvr, letter: idx, letters: n });
+            out.push(GlyphQuad {
+                rect: r,
+                uv: uvr,
+                letter: idx,
+                letters: n,
+            });
         }
     }
     out
@@ -1671,9 +2260,20 @@ fn word_glyphs(ctx: &egui::Context, w: &Word, lit: &LitState, cfg: &Cfg, wob: Op
 
 /// Draw a glyph quad, alpha following the lit gradient: 1 left of `a`, 0 right of `b`
 /// (screen x), linear between, so the soft edge is exact and never a box.
-fn push_quad(mesh: &mut Mesh, r: Rect, uv: Rect, color: Color32, alpha: &dyn Fn(f32) -> f32, cuts: &[f32]) {
+fn push_quad(
+    mesh: &mut Mesh,
+    r: Rect,
+    uv: Rect,
+    color: Color32,
+    alpha: &dyn Fn(f32) -> f32,
+    cuts: &[f32],
+) {
     let mut xs = vec![r.left()];
-    xs.extend(cuts.iter().copied().filter(|&c| c > r.left() && c < r.right()));
+    xs.extend(
+        cuts.iter()
+            .copied()
+            .filter(|&c| c > r.left() && c < r.right()),
+    );
     xs.push(r.right());
     for s in xs.windows(2) {
         let (x0, x1) = (s[0], s[1]);
@@ -1687,23 +2287,56 @@ fn push_quad(mesh: &mut Mesh, r: Rect, uv: Rect, color: Color32, alpha: &dyn Fn(
         let u = |x: f32| uv.left() + (x - r.left()) / r.width().max(1e-6) * uv.width();
         let base = mesh.vertices.len() as u32;
         let c = |a: f32| theme::with_alpha(color, a);
-        mesh.vertices.push(Vertex { pos: pos2(x0, r.top()), uv: pos2(u(x0), uv.top()), color: c(a0) });
-        mesh.vertices.push(Vertex { pos: pos2(x1, r.top()), uv: pos2(u(x1), uv.top()), color: c(a1) });
-        mesh.vertices.push(Vertex { pos: pos2(x1, r.bottom()), uv: pos2(u(x1), uv.bottom()), color: c(a1) });
-        mesh.vertices.push(Vertex { pos: pos2(x0, r.bottom()), uv: pos2(u(x0), uv.bottom()), color: c(a0) });
-        mesh.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        mesh.vertices.push(Vertex {
+            pos: pos2(x0, r.top()),
+            uv: pos2(u(x0), uv.top()),
+            color: c(a0),
+        });
+        mesh.vertices.push(Vertex {
+            pos: pos2(x1, r.top()),
+            uv: pos2(u(x1), uv.top()),
+            color: c(a1),
+        });
+        mesh.vertices.push(Vertex {
+            pos: pos2(x1, r.bottom()),
+            uv: pos2(u(x1), uv.bottom()),
+            color: c(a1),
+        });
+        mesh.vertices.push(Vertex {
+            pos: pos2(x0, r.bottom()),
+            uv: pos2(u(x0), uv.bottom()),
+            color: c(a0),
+        });
+        mesh.indices
+            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
 }
 
 /// The lit gradient over one glyph, in screen x: (alpha function, cut points).
 /// Letter mode follows the per-letter masks (index space); otherwise the word box.
 /// `rtl`: the word reads right to left, so it's lit from the right.
-fn lit_gradient(q: &Rect, letter: usize, letters: usize, word: Rect, look: &WordLook, by_letter: bool, rtl: bool) -> (Box<dyn Fn(f32) -> f32>, Vec<f32>) {
+fn lit_gradient(
+    q: &Rect,
+    letter: usize,
+    letters: usize,
+    word: Rect,
+    look: &WordLook,
+    by_letter: bool,
+    rtl: bool,
+) -> (Box<dyn Fn(f32) -> f32>, Vec<f32>) {
     let (s, e) = (look.start, look.end);
     if rtl && !by_letter {
         let xs = word.right() - word.width() * s;
         let xe = word.right() - word.width() * e - 1.0;
-        let f = move |x: f32| if x >= xs { 1.0 } else if x <= xe { 0.0 } else { 1.0 - (xs - x) / (xs - xe) };
+        let f = move |x: f32| {
+            if x >= xs {
+                1.0
+            } else if x <= xe {
+                0.0
+            } else {
+                1.0 - (xs - x) / (xs - xe)
+            }
+        };
         return (Box::new(f), vec![xe, xs]);
     }
     if by_letter {
@@ -1713,12 +2346,28 @@ fn lit_gradient(q: &Rect, letter: usize, letters: usize, word: Rect, look: &Word
         let i = letter as f32;
         let x_at = |v: f32| l + (v * n - i) * w; // where X/n == v
         let (xs, xe) = (x_at(s), x_at(e) + 1.0);
-        let f = move |x: f32| if x <= xs { 1.0 } else if x >= xe { 0.0 } else { 1.0 - (x - xs) / (xe - xs) };
+        let f = move |x: f32| {
+            if x <= xs {
+                1.0
+            } else if x >= xe {
+                0.0
+            } else {
+                1.0 - (x - xs) / (xe - xs)
+            }
+        };
         (Box::new(f), vec![xs, xe])
     } else {
         let xs = word.left() + word.width() * s;
         let xe = word.left() + word.width() * e + 1.0;
-        let f = move |x: f32| if x <= xs { 1.0 } else if x >= xe { 0.0 } else { 1.0 - (x - xs) / (xe - xs) };
+        let f = move |x: f32| {
+            if x <= xs {
+                1.0
+            } else if x >= xe {
+                0.0
+            } else {
+                1.0 - (x - xs) / (xe - xs)
+            }
+        };
         (Box::new(f), vec![xs, xe])
     }
 }
@@ -1749,15 +2398,29 @@ fn paint_words(
             let (tx, sx) = wobble(lit.t - first.start);
             let ws = &words[gr.words.clone()];
             let l = ws.iter().map(|w| w.pos.x).fold(f32::INFINITY, f32::min);
-            let r = ws.iter().map(|w| w.pos.x + w.w).fold(f32::NEG_INFINITY, f32::max);
-            ((sx - 1.0).abs() > 1e-4 || tx.abs() > 1e-4).then_some(((l + r) * 0.5, tx * first.font.size, sx))
+            let r = ws
+                .iter()
+                .map(|w| w.pos.x + w.w)
+                .fold(f32::NEG_INFINITY, f32::max);
+            ((sx - 1.0).abs() > 1e-4 || tx.abs() > 1e-4).then_some((
+                (l + r) * 0.5,
+                tx * first.font.size,
+                sx,
+            ))
         } else {
             None
         };
         let quads = word_glyphs(ctx, w, lit, cfg, wob, atlas);
         let dim_c = if w.bg { dim * 0.78 } else { dim } * opacity;
         for q in &quads {
-            push_quad(&mut base, xf.rect(q.rect), q.uv, theme::with_alpha(Color32::WHITE, dim_c), &|_| 1.0, &no_cut);
+            push_quad(
+                &mut base,
+                xf.rect(q.rect),
+                q.uv,
+                theme::with_alpha(Color32::WHITE, dim_c),
+                &|_| 1.0,
+                &no_cut,
+            );
         }
         per_word.push((quads, wob));
     }
@@ -1772,14 +2435,18 @@ fn paint_words(
         let word_box = {
             let (cx, tx, sx) = wob.unwrap_or((0.0, 0.0, 1.0));
             let f = |x: f32| cx + (x - cx) * sx + tx;
-            xf.rect(Rect::from_min_size(pos2(f(w.pos.x), w.pos.y), vec2(w.w * sx, w.h)))
+            xf.rect(Rect::from_min_size(
+                pos2(f(w.pos.x), w.pos.y),
+                vec2(w.w * sx, w.h),
+            ))
         };
         let mut m = Mesh::with_texture(TextureId::default());
         let color = theme::with_alpha(cfg.active, look.opacity * opacity);
         let mut screen_quads = Vec::with_capacity(quads.len());
         for q in &quads {
             let r = xf.rect(q.rect);
-            let (alpha, cuts) = lit_gradient(&r, q.letter, q.letters, word_box, &look, w.letters, w.rtl);
+            let (alpha, cuts) =
+                lit_gradient(&r, q.letter, q.letters, word_box, &look, w.letters, w.rtl);
             push_quad(&mut m, r, q.uv, color, alpha.as_ref(), &cuts);
             screen_quads.push((r, q.uv, q.letter, q.letters, 1.0));
         }
@@ -1842,7 +2509,13 @@ const SPARE_SLOTS: usize = 8;
 
 impl Slot {
     fn uv(&self) -> Rect {
-        Rect::from_min_max(pos2(0.0, 0.0), pos2(self.used[0] as f32 / self.size[0] as f32, self.used[1] as f32 / self.size[1] as f32))
+        Rect::from_min_max(
+            pos2(0.0, 0.0),
+            pos2(
+                self.used[0] as f32 / self.size[0] as f32,
+                self.used[1] as f32 / self.size[1] as f32,
+            ),
+        )
     }
 }
 
@@ -1870,13 +2543,22 @@ impl Glow {
         if stale {
             // Only the coverage (alpha) is kept: a quarter of the RGBA image egui hands out.
             let img = ctx.fonts(|f| f.image());
-            self.atlas = Some(Arc::new(Coverage { size: img.size, alpha: img.pixels.iter().map(|p| p.a()).collect() }));
+            self.atlas = Some(Arc::new(Coverage {
+                size: img.size,
+                alpha: img.pixels.iter().map(|p| p.a()).collect(),
+            }));
         }
         self.atlas.clone().unwrap()
     }
 
     /// Puts `img` in a texture: `old` if it fits, else a spare one that does, else a new one.
-    fn upload(&mut self, ctx: &egui::Context, old: Option<Slot>, img: ColorImage, name: &str) -> Slot {
+    fn upload(
+        &mut self,
+        ctx: &egui::Context,
+        old: Option<Slot>,
+        img: ColorImage,
+        name: &str,
+    ) -> Slot {
         let used = img.size;
         let image_hash = hash((used, &img.pixels));
         if let Some(s) = &old
@@ -1890,7 +2572,9 @@ impl Glow {
         // never sampled.
         let (w, h) = (used[0] + 1, used[1] + 1);
         let bucket = [w.next_multiple_of(SLOT_STEP), h.next_multiple_of(SLOT_STEP)];
-        let fits = |s: &Slot| s.size[0] >= w && s.size[1] >= h && s.size[0] * s.size[1] <= 2 * bucket[0] * bucket[1];
+        let fits = |s: &Slot| {
+            s.size[0] >= w && s.size[1] >= h && s.size[0] * s.size[1] <= 2 * bucket[0] * bucket[1]
+        };
         let slot = match old {
             Some(s) if fits(&s) => Some(s),
             Some(s) => {
@@ -1899,15 +2583,28 @@ impl Glow {
             }
             None => None,
         };
-        let slot = slot.or_else(|| self.spare.iter().position(fits).map(|k| self.spare.swap_remove(k)));
+        let slot = slot.or_else(|| {
+            self.spare
+                .iter()
+                .position(fits)
+                .map(|k| self.spare.swap_remove(k))
+        });
         let size = slot.as_ref().map_or(bucket, |s| s.size);
         // A new texture gets its full size; an old one only the part being drawn.
-        let (pw, ph) = if slot.is_some() { (w, h) } else { (size[0], size[1]) };
+        let (pw, ph) = if slot.is_some() {
+            (w, h)
+        } else {
+            (size[0], size[1])
+        };
         let mut pixels = vec![Color32::TRANSPARENT; pw * ph];
         for (y, row) in img.pixels.chunks_exact(used[0]).enumerate() {
             pixels[y * pw..y * pw + used[0]].copy_from_slice(row);
         }
-        let img = ColorImage { size: [pw, ph], source_size: vec2(pw as f32, ph as f32), pixels };
+        let img = ColorImage {
+            size: [pw, ph],
+            source_size: vec2(pw as f32, ph as f32),
+            pixels,
+        };
         match slot {
             Some(mut s) => {
                 s.tex.set_partial([0, 0], img, TextureOptions::LINEAR);
@@ -1915,7 +2612,12 @@ impl Glow {
                 s.hash = image_hash;
                 s
             }
-            None => Slot { tex: ctx.load_texture(name, img, TextureOptions::LINEAR), size, used, hash: image_hash },
+            None => Slot {
+                tex: ctx.load_texture(name, img, TextureOptions::LINEAR),
+                size,
+                used,
+                hash: image_hash,
+            },
         }
     }
 
@@ -1926,13 +2628,25 @@ impl Glow {
         self.spare.push(s);
     }
 
-    fn finish(&mut self, ctx: &egui::Context, painter: &egui::Painter, jobs: Vec<GlowJob>, atlas_size: [usize; 2], ppp: f32) {
+    fn finish(
+        &mut self,
+        ctx: &egui::Context,
+        painter: &egui::Painter,
+        jobs: Vec<GlowJob>,
+        atlas_size: [usize; 2],
+        ppp: f32,
+    ) {
         let now = ctx.input(|i| i.time);
         if !jobs.is_empty() {
-            let uvs: Vec<Rect> = jobs.iter().flat_map(|j| j.quads.iter().map(|q| q.1)).collect();
+            let uvs: Vec<Rect> = jobs
+                .iter()
+                .flat_map(|j| j.quads.iter().map(|q| q.1))
+                .collect();
             let atlas = self.atlas(ctx, atlas_size, &uvs);
             for j in jobs {
-                let Some((img, rect)) = rasterize_glow(&atlas, &j, ppp, &mut self.scratch) else { continue };
+                let Some((img, rect)) = rasterize_glow(&atlas, &j, ppp, &mut self.scratch) else {
+                    continue;
+                };
                 let old = self.textures.remove(&j.key).map(|(s, _)| s);
                 let slot = self.upload(ctx, old, img, "lyric-glow");
                 let mut mesh = Mesh::with_texture(slot.tex.id());
@@ -1941,9 +2655,16 @@ impl Glow {
                 painter.set(j.layer, Shape::mesh(mesh));
             }
         }
-        let gone: Vec<Slot> = (self.textures.extract_if(|_, (_, used)| now - *used >= 1.0).map(|(_, (s, _))| s))
-            .chain(self.lines.extract_if(|_, (.., used)| now - *used >= 4.0).map(|(_, (s, ..))| s))
-            .collect();
+        let gone: Vec<Slot> = (self
+            .textures
+            .extract_if(|_, (_, used)| now - *used >= 1.0)
+            .map(|(_, (s, _))| s))
+        .chain(
+            self.lines
+                .extract_if(|_, (.., used)| now - *used >= 4.0)
+                .map(|(_, (s, ..))| s),
+        )
+        .collect();
         for s in gone {
             self.recycle(s);
         }
@@ -1969,11 +2690,25 @@ impl Glow {
             return None;
         }
         let now = ctx.input(|i| i.time);
-        let weights: Vec<u8> = words.iter().map(|(_, a)| (a.clamp(0.0, 1.0) * 255.0).round() as u8)
-            .chain(texts.iter().map(|(_, _, a)| (a.clamp(0.0, 1.0) * 255.0).round() as u8))
-            .chain(pills.iter().map(|(_, a)| (a.clamp(0.0, 1.0) * 255.0).round() as u8))
+        let weights: Vec<u8> = words
+            .iter()
+            .map(|(_, a)| (a.clamp(0.0, 1.0) * 255.0).round() as u8)
+            .chain(
+                texts
+                    .iter()
+                    .map(|(_, _, a)| (a.clamp(0.0, 1.0) * 255.0).round() as u8),
+            )
+            .chain(
+                pills
+                    .iter()
+                    .map(|(_, a)| (a.clamp(0.0, 1.0) * 255.0).round() as u8),
+            )
             .collect();
-        let step = ((radius * 4.0) as i32, (scale * 1000.0).round() as i32, hash(&weights));
+        let step = (
+            (radius * 4.0) as i32,
+            (scale * 1000.0).round() as i32,
+            hash(&weights),
+        );
         if let Some((s, r, rect, used)) = self.lines.get_mut(&key)
             && *r == step
         {
@@ -1982,25 +2717,39 @@ impl Glow {
         }
         let uv_of = |min: [u16; 2], max: [u16; 2]| {
             Rect::from_min_max(
-                pos2(min[0] as f32 / atlas_size[0] as f32, min[1] as f32 / atlas_size[1] as f32),
-                pos2(max[0] as f32 / atlas_size[0] as f32, max[1] as f32 / atlas_size[1] as f32),
+                pos2(
+                    min[0] as f32 / atlas_size[0] as f32,
+                    min[1] as f32 / atlas_size[1] as f32,
+                ),
+                pos2(
+                    max[0] as f32 / atlas_size[0] as f32,
+                    max[1] as f32 / atlas_size[1] as f32,
+                ),
             )
         };
         let mut quads = Vec::new();
-        let push_galley = |g: &Galley, origin: Pos2, weight: f32, quads: &mut Vec<(Rect, Rect, usize, usize, f32)>| {
-            for row in &g.rows {
-                for gl in &row.row.glyphs {
-                    let uv = gl.uv_rect;
-                    if uv.is_nothing() {
-                        continue;
+        let push_galley =
+            |g: &Galley,
+             origin: Pos2,
+             weight: f32,
+             quads: &mut Vec<(Rect, Rect, usize, usize, f32)>| {
+                for row in &g.rows {
+                    for gl in &row.row.glyphs {
+                        let uv = gl.uv_rect;
+                        if uv.is_nothing() {
+                            continue;
+                        }
+                        let r = Rect::from_min_size(
+                            origin + row.pos.to_vec2() + gl.pos.to_vec2() + uv.offset,
+                            uv.size,
+                        );
+                        quads.push((r, uv_of(uv.min, uv.max), 0, 1, weight));
                     }
-                    let r = Rect::from_min_size(origin + row.pos.to_vec2() + gl.pos.to_vec2() + uv.offset, uv.size);
-                    quads.push((r, uv_of(uv.min, uv.max), 0, 1, weight));
                 }
-            }
-        };
+            };
         for (w, weight) in words {
-            let g = ctx.fonts_mut(|fv| fv.layout_no_wrap(w.text.clone(), w.font.clone(), Color32::WHITE));
+            let g = ctx
+                .fonts_mut(|fv| fv.layout_no_wrap(w.text.clone(), w.font.clone(), Color32::WHITE));
             push_galley(&g, w.pos, *weight, &mut quads);
         }
         for (g, at, weight) in texts {
@@ -2016,7 +2765,13 @@ impl Glow {
             key: (0, 0, 0, 0),
             quads,
             word: bounds,
-            look: WordLook { opacity: 1.0, start: 2.0, end: 3.0, glow: 0.0, glow_alpha: 0.0 },
+            look: WordLook {
+                opacity: 1.0,
+                start: 2.0,
+                end: 3.0,
+                glow: 0.0,
+                glow_alpha: 0.0,
+            },
             by_letter: false,
             rtl: false,
             // CSS `blur(r)` is a Gaussian with σ = r.
@@ -2043,7 +2798,12 @@ struct Coverage {
 
 fn glyph_blank(a: &Coverage, uv: Rect) -> bool {
     let (w, h) = (a.size[0] as f32, a.size[1] as f32);
-    let (x0, y0, x1, y1) = ((uv.left() * w) as usize, (uv.top() * h) as usize, (uv.right() * w) as usize, (uv.bottom() * h) as usize);
+    let (x0, y0, x1, y1) = (
+        (uv.left() * w) as usize,
+        (uv.top() * h) as usize,
+        (uv.right() * w) as usize,
+        (uv.bottom() * h) as usize,
+    );
     if x1 <= x0 || y1 <= y0 || x1 > a.size[0] || y1 > a.size[1] {
         return true;
     }
@@ -2060,10 +2820,20 @@ fn glyph_blank(a: &Coverage, uv: Rect) -> bool {
 /// The lit glyph pixels (coverage × gradient) blurred: CSS `drop-shadow(0 0 r color)`
 /// is a Gaussian with σ = r / 2 of the element's alpha, drawn under it. `ppp`: bitmap
 /// pixels per unit of the quads' coordinates.
-fn rasterize_glow(atlas: &Coverage, j: &GlowJob, ppp: f32, scratch: &mut Vec<f32>) -> Option<(ColorImage, Rect)> {
+fn rasterize_glow(
+    atlas: &Coverage,
+    j: &GlowJob,
+    ppp: f32,
+    scratch: &mut Vec<f32>,
+) -> Option<(ColorImage, Rect)> {
     let sigma = (j.radius * 0.5 * ppp).max(0.3);
     let pad = (sigma * 3.0).ceil() + 2.0;
-    let bounds = j.quads.iter().map(|q| q.0).chain(j.pills.iter().map(|p| p.0)).fold(Rect::NOTHING, |a, r| a.union(r));
+    let bounds = j
+        .quads
+        .iter()
+        .map(|q| q.0)
+        .chain(j.pills.iter().map(|p| p.0))
+        .fold(Rect::NOTHING, |a, r| a.union(r));
     if !bounds.is_positive() {
         return None;
     }
@@ -2076,7 +2846,15 @@ fn rasterize_glow(atlas: &Coverage, j: &GlowJob, ppp: f32, scratch: &mut Vec<f32
     scratch.clear();
     scratch.resize(w * h, 0.0);
     for &(r, radius) in &j.pills {
-        paint_pill(scratch, w, h, (r.min - origin) * ppp, r.size() * ppp, radius * ppp, ppp);
+        paint_pill(
+            scratch,
+            w,
+            h,
+            (r.min - origin) * ppp,
+            r.size() * ppp,
+            radius * ppp,
+            ppp,
+        );
     }
     let (aw, ah) = (atlas.size[0] as f32, atlas.size[1] as f32);
     for &(r, uv, letter, letters, weight) in &j.quads {
@@ -2094,14 +2872,20 @@ fn rasterize_glow(atlas: &Coverage, j: &GlowJob, ppp: f32, scratch: &mut Vec<f32
         let dw = r.width() * ppp;
         let dh = r.height() * ppp;
         let (ix0, iy0) = (dx0.floor().max(0.0) as usize, dy0.floor().max(0.0) as usize);
-        let (ix1, iy1) = (((dx0 + dw).ceil() as usize).min(w), ((dy0 + dh).ceil() as usize).min(h));
+        let (ix1, iy1) = (
+            ((dx0 + dw).ceil() as usize).min(w),
+            ((dy0 + dh).ceil() as usize).min(h),
+        );
         // Bilinear, with nothing outside the glyph's own texels: at another scale than the
         // atlas's, nearest-texel picks drop or double rows and the edges go jagged.
         let texel = |x: isize, y: isize| -> f32 {
             if x < 0 || y < 0 || x >= tw || y >= th {
                 return 0.0;
             }
-            atlas.alpha.get((ty0 + y) as usize * atlas.size[0] + (tx0 + x) as usize).map_or(0.0, |&p| p as f32 / 255.0)
+            atlas
+                .alpha
+                .get((ty0 + y) as usize * atlas.size[0] + (tx0 + x) as usize)
+                .map_or(0.0, |&p| p as f32 / 255.0)
         };
         for y in iy0..iy1 {
             let fy = (y as f32 + 0.5 - dy0) / dh * th as f32 - 0.5;
@@ -2130,8 +2914,15 @@ fn rasterize_glow(atlas: &Coverage, j: &GlowJob, ppp: f32, scratch: &mut Vec<f32
             Color32::from_rgba_premultiplied(a, a, a, a)
         })
         .collect();
-    let img = ColorImage { size: [w, h], source_size: vec2(w as f32, h as f32), pixels };
-    Some((img, Rect::from_min_size(origin, vec2(w as f32, h as f32) / ppp)))
+    let img = ColorImage {
+        size: [w, h],
+        source_size: vec2(w as f32, h as f32),
+        pixels,
+    };
+    Some((
+        img,
+        Rect::from_min_size(origin, vec2(w as f32, h as f32) / ppp),
+    ))
 }
 
 /// Gaussian blur: a true kernel for small σ (Skia's cut-off is 2), else three box passes
@@ -2140,7 +2931,9 @@ fn rasterize_glow(atlas: &Coverage, j: &GlowJob, ppp: f32, scratch: &mut Vec<f32
 fn gaussian(buf: &mut [f32], w: usize, h: usize, sigma: f32) {
     if sigma < 2.0 {
         let r = (sigma * 3.0).ceil() as usize;
-        let mut k: Vec<f32> = (0..=2 * r).map(|i| (-(i as f32 - r as f32).powi(2) / (2.0 * sigma * sigma)).exp()).collect();
+        let mut k: Vec<f32> = (0..=2 * r)
+            .map(|i| (-(i as f32 - r as f32).powi(2) / (2.0 * sigma * sigma)).exp())
+            .collect();
         let sum: f32 = k.iter().sum();
         k.iter_mut().for_each(|v| *v /= sum);
         let mut tmp = vec![0.0f32; buf.len()];
@@ -2156,7 +2949,8 @@ fn gaussian(buf: &mut [f32], w: usize, h: usize, sigma: f32) {
         wl -= 1;
     }
     let wu = wl + 2;
-    let m_ideal = (12.0 * sigma * sigma - n * (wl * wl) as f32 - 4.0 * n * wl as f32 - 3.0 * n) / (-4.0 * wl as f32 - 4.0);
+    let m_ideal = (12.0 * sigma * sigma - n * (wl * wl) as f32 - 4.0 * n * wl as f32 - 3.0 * n)
+        / (-4.0 * wl as f32 - 4.0);
     let m = m_ideal.round() as i32;
     let mut tmp = vec![0.0f32; buf.len()];
     for i in 0..3 {
@@ -2174,7 +2968,13 @@ fn gaussian(buf: &mut [f32], w: usize, h: usize, sigma: f32) {
 fn convolve(src: &[f32], dst: &mut [f32], w: usize, h: usize, k: &[f32], horizontal: bool) {
     let r = (k.len() / 2) as isize;
     let (n, lines) = if horizontal { (w, h) } else { (h, w) };
-    let at = |line: usize, i: usize| if horizontal { line * w + i } else { i * w + line };
+    let at = |line: usize, i: usize| {
+        if horizontal {
+            line * w + i
+        } else {
+            i * w + line
+        }
+    };
     for line in 0..lines {
         for i in 0..n {
             let mut acc = 0.0;
@@ -2195,8 +2995,14 @@ fn paint_pill(buf: &mut [f32], w: usize, h: usize, min: Vec2, size: Vec2, radius
     let radius = radius.min(size.x * 0.5).min(size.y * 0.5);
     let half = size * 0.5;
     let centre = min + half;
-    let (x0, y0) = (min.x.floor().max(0.0) as usize, min.y.floor().max(0.0) as usize);
-    let (x1, y1) = (((min.x + size.x).ceil() as usize).min(w), ((min.y + size.y).ceil() as usize).min(h));
+    let (x0, y0) = (
+        min.x.floor().max(0.0) as usize,
+        min.y.floor().max(0.0) as usize,
+    );
+    let (x1, y1) = (
+        ((min.x + size.x).ceil() as usize).min(w),
+        ((min.y + size.y).ceil() as usize).min(h),
+    );
     let over = |d: &mut f32, a: f32| *d = (*d + a - *d * a).min(1.0);
     for y in y0..y1 {
         for x in x0..x1 {
@@ -2215,7 +3021,13 @@ fn paint_pill(buf: &mut [f32], w: usize, h: usize, min: Vec2, size: Vec2, radius
 
 fn box_pass(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize, horizontal: bool) {
     let (n, lines) = if horizontal { (w, h) } else { (h, w) };
-    let idx = |line: usize, i: usize| if horizontal { line * w + i } else { i * w + line };
+    let idx = |line: usize, i: usize| {
+        if horizontal {
+            line * w + i
+        } else {
+            i * w + line
+        }
+    };
     let norm = 1.0 / (2 * r + 1) as f32;
     for line in 0..lines {
         let mut acc = 0.0;
@@ -2262,7 +3074,14 @@ fn gap_times(start: f64, dur: f64) -> (f64, f64, f64) {
 /// An intermission: three beads that light one after another as the silence runs out,
 /// breathe once per bead, then puff out and vanish before the next line. `true` while
 /// it is moving.
-fn paint_instrumental(painter: &egui::Painter, cfg: &Cfg, b: &Block, xf: &Xf, t: f64, content_w: f32) -> bool {
+fn paint_instrumental(
+    painter: &egui::Painter,
+    cfg: &Cfg,
+    b: &Block,
+    xf: &Xf,
+    t: f64,
+    content_w: f32,
+) -> bool {
     let em = cfg.size;
     // The beads' proportions are the BitChord player's: 13 dp across with 5 dp between
     // them at a 34 sp lyric size.
@@ -2285,7 +3104,11 @@ fn paint_instrumental(painter: &egui::Painter, cfg: &Cfg, b: &Block, xf: &Xf, t:
     // grew from and out to nothing.
     let e = ((t - exit_start) / exit_len).clamp(0.0, 1.0) as f32;
     let pull = e > GAP_SPLIT;
-    let half = if pull { (e - GAP_SPLIT) / (1.0 - GAP_SPLIT) } else { e / GAP_SPLIT };
+    let half = if pull {
+        (e - GAP_SPLIT) / (1.0 - GAP_SPLIT)
+    } else {
+        e / GAP_SPLIT
+    };
     let bend = half * half * (3.0 - 2.0 * half);
     let grow = if e <= 0.0 {
         GAP_REST_SCALE + (1.0 - GAP_REST_SCALE) * swell
@@ -2294,14 +3117,24 @@ fn paint_instrumental(painter: &egui::Painter, cfg: &Cfg, b: &Block, xf: &Xf, t:
     } else {
         (1.0 + GAP_PUFF) * (1.0 - bend)
     };
-    let alpha = if e <= 0.0 { swell } else if !pull { 1.0 } else { 1.0 - bend };
+    let alpha = if e <= 0.0 {
+        swell
+    } else if !pull {
+        1.0
+    } else {
+        1.0 - bend
+    };
     if alpha <= 0.001 || grow <= 0.001 {
         return false;
     }
     // One breath to each bead it lights, all three on the same phase; once the third is
     // lit the row holds still and waits for the exit. Raised cosine, so every turn round
     // is the same movement as the last.
-    let beat = if into < step * GAP_DOTS as f64 { ((into % step) / step) as f32 } else { 1.0 };
+    let beat = if into < step * GAP_DOTS as f64 {
+        ((into % step) / step) as f32
+    } else {
+        1.0
+    };
     let pulse = 1.0 - GAP_BREATH * 0.5 * (1.0 - (std::f32::consts::TAU * beat).cos());
     for i in 0..GAP_DOTS {
         // Beads and the space between them scale together about the middle of the row,
@@ -2314,18 +3147,26 @@ fn paint_instrumental(painter: &egui::Painter, cfg: &Cfg, b: &Block, xf: &Xf, t:
         // only one of them can be happening at a time.
         let k = ((t - b.start - i as f64 * step) / step).clamp(0.0, 1.0) as f32;
         let lit = k * k * (3.0 - 2.0 * k);
-        painter.circle_filled(c, r, theme::with_alpha(Color32::WHITE, GAP_DOT_REST * alpha));
+        painter.circle_filled(
+            c,
+            r,
+            theme::with_alpha(Color32::WHITE, GAP_DOT_REST * alpha),
+        );
         if lit > 0.0 {
             painter.circle_filled(c, r, theme::with_alpha(cfg.active, lit * alpha));
         }
     }
-    (into >= 0.0 && into <= GAP_ENTER) || t < b.start + step * GAP_DOTS as f64 || (t >= exit_start && t < until)
+    (into >= 0.0 && into <= GAP_ENTER)
+        || t < b.start + step * GAP_DOTS as f64
+        || (t >= exit_start && t < until)
 }
 
 /// Dev hook: YTM_LYR_OFF=glow,blur,view leaves those parts out (memory breakdowns).
 pub fn dev_off(what: &str) -> bool {
     static OFF: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    OFF.get_or_init(|| std::env::var("YTM_LYR_OFF").unwrap_or_default()).split(',').any(|x| x == what)
+    OFF.get_or_init(|| std::env::var("YTM_LYR_OFF").unwrap_or_default())
+        .split(',')
+        .any(|x| x == what)
 }
 
 #[cfg(test)]
@@ -2369,7 +3210,12 @@ mod tests {
 
     #[test]
     fn parts_split_on_spaces_with_prorated_time() {
-        let p = Part { start: 1000, dur: 1000, text: "ab cd".into(), bg: false };
+        let p = Part {
+            start: 1000,
+            dur: 1000,
+            text: "ab cd".into(),
+            bg: false,
+        };
         let t = split_part(&p);
         assert_eq!(t.len(), 3);
         assert!((t[0].start - 1.0).abs() < 1e-9 && (t[0].dur - 0.5).abs() < 1e-9);
@@ -2379,21 +3225,60 @@ mod tests {
 
     #[test]
     fn rtl_lines_run_from_the_right() {
-        let mut fonts = egui::epaint::text::Fonts::new(Default::default(), egui::FontDefinitions::default());
+        let mut fonts =
+            egui::epaint::text::Fonts::new(Default::default(), egui::FontDefinitions::default());
         let mut fv = fonts.with_pixels_per_point(1.0);
         let font = FontId::proportional(20.0);
-        let line = |text: &str| line_synced_parts(&Line { start: 0, dur: 1000, text: text.into(), ..Default::default() }).iter().flat_map(split_part).collect::<Vec<_>>();
+        let line = |text: &str| {
+            line_synced_parts(&Line {
+                start: 0,
+                dur: 1000,
+                text: text.into(),
+                ..Default::default()
+            })
+            .iter()
+            .flat_map(split_part)
+            .collect::<Vec<_>>()
+        };
         let x = |f: &Flow, word: &str| f.words.iter().find(|w| w.text == word).unwrap().pos.x;
         // Hebrew reads from the right; the English inside it keeps its order.
-        let f = flow(&mut fv, line("שלום עולם hello world"), &font, 1000.0, 27.0, Align::Right, true);
+        let f = flow(
+            &mut fv,
+            line("שלום עולם hello world"),
+            &font,
+            1000.0,
+            27.0,
+            Align::Right,
+            true,
+        );
         assert!(x(&f, "שלום") > x(&f, "עולם"));
         assert!(x(&f, "עולם") > x(&f, "world"));
         assert!(x(&f, "world") > x(&f, "hello"));
         // An English line with a Hebrew phrase: only the phrase turns around.
-        let f = flow(&mut fv, line("my song שלום עולם remix"), &font, 1000.0, 27.0, Align::Left, false);
-        assert!(x(&f, "song") < x(&f, "עולם") && x(&f, "עולם") < x(&f, "שלום") && x(&f, "שלום") < x(&f, "remix"));
+        let f = flow(
+            &mut fv,
+            line("my song שלום עולם remix"),
+            &font,
+            1000.0,
+            27.0,
+            Align::Left,
+            false,
+        );
+        assert!(
+            x(&f, "song") < x(&f, "עולם")
+                && x(&f, "עולם") < x(&f, "שלום")
+                && x(&f, "שלום") < x(&f, "remix")
+        );
         // A long line wraps instead of running past the edge.
-        let f = flow(&mut fv, line(&"word ".repeat(40)), &font, 300.0, 27.0, Align::Left, false);
+        let f = flow(
+            &mut fv,
+            line(&"word ".repeat(40)),
+            &font,
+            300.0,
+            27.0,
+            Align::Left,
+            false,
+        );
         assert!(f.height > 27.0 && f.words.iter().all(|w| w.pos.x + w.w <= 300.0 + 0.5));
     }
 
@@ -2409,12 +3294,32 @@ mod tests {
         for (a, b) in [("אבג", "דהו"), ("عمر", "دياب")] {
             let text = format!("{a} {b}");
             let mean = |g: &Galley, w: &str| {
-                let xs: Vec<f32> = g.rows.iter().flat_map(|r| r.row.glyphs.iter()).filter(|gl| w.contains(gl.chr)).map(|gl| gl.pos.x).collect();
+                let xs: Vec<f32> = g
+                    .rows
+                    .iter()
+                    .flat_map(|r| r.row.glyphs.iter())
+                    .filter(|gl| w.contains(gl.chr))
+                    .map(|gl| gl.pos.x)
+                    .collect();
                 xs.iter().sum::<f32>() / xs.len().max(1) as f32
             };
-            let (before, after) = ctx.fonts_mut(|f| (f.layout_no_wrap(text.clone(), font.clone(), Color32::WHITE), f.layout_job(crate::bidi::job(&text, font.clone(), Color32::WHITE))));
-            println!("{text}: before first word x {:.0}, second {:.0} | after first {:.0}, second {:.0}", mean(&before, a), mean(&before, b), mean(&after, a), mean(&after, b));
-            assert!(mean(&after, a) > mean(&after, b), "{text}: the first word should be on the right");
+            let (before, after) = ctx.fonts_mut(|f| {
+                (
+                    f.layout_no_wrap(text.clone(), font.clone(), Color32::WHITE),
+                    f.layout_job(crate::bidi::job(&text, font.clone(), Color32::WHITE)),
+                )
+            });
+            println!(
+                "{text}: before first word x {:.0}, second {:.0} | after first {:.0}, second {:.0}",
+                mean(&before, a),
+                mean(&before, b),
+                mean(&after, a),
+                mean(&after, b)
+            );
+            assert!(
+                mean(&after, a) > mean(&after, b),
+                "{text}: the first word should be on the right"
+            );
         }
     }
 
@@ -2429,7 +3334,14 @@ mod tests {
     }
 
     /// Draw a galley's glyphs from the font atlas into `img`, only between `clip` (y).
-    fn blit(img: &mut image::RgbaImage, atlas: &ColorImage, at: Pos2, g: &Galley, rgb: [u8; 3], clip: (f32, f32)) {
+    fn blit(
+        img: &mut image::RgbaImage,
+        atlas: &ColorImage,
+        at: Pos2,
+        g: &Galley,
+        rgb: [u8; 3],
+        clip: (f32, f32),
+    ) {
         let (w, h) = (img.width() as i64, img.height() as i64);
         for row in &g.rows {
             for gl in &row.row.glyphs {
@@ -2440,9 +3352,20 @@ mod tests {
                 let o = at + row.pos.to_vec2() + gl.pos.to_vec2() + uv.offset;
                 for (dy, ty) in (uv.min[1]..uv.max[1]).enumerate() {
                     for (dx, tx) in (uv.min[0]..uv.max[0]).enumerate() {
-                        let a = atlas.pixels[ty as usize * atlas.size[0] + tx as usize].a() as f32 / 255.0;
-                        let (x, y) = ((o.x + dx as f32).round() as i64, (o.y + dy as f32).round() as i64);
-                        if a <= 0.0 || x < 0 || y < 0 || x >= w || y >= h || (y as f32) < clip.0 || (y as f32) >= clip.1 {
+                        let a = atlas.pixels[ty as usize * atlas.size[0] + tx as usize].a() as f32
+                            / 255.0;
+                        let (x, y) = (
+                            (o.x + dx as f32).round() as i64,
+                            (o.y + dy as f32).round() as i64,
+                        );
+                        if a <= 0.0
+                            || x < 0
+                            || y < 0
+                            || x >= w
+                            || y >= h
+                            || (y as f32) < clip.0
+                            || (y as f32) >= clip.1
+                        {
                             continue;
                         }
                         let p = img.get_pixel_mut(x as u32, y as u32);
@@ -2465,16 +3388,36 @@ mod tests {
         let ctx = shot_ctx();
         let lyric = "And I keep on running down the same old road that takes me back to you every single night, \
             through the rain and the lights of a city that never learned your name, and I still hear you calling out to me";
-        let (width, view_h, font) = (470.0, 230.0, crate::theme::lyric_font_for("Inter", crate::preset::Weight::Bold, 30.0, lyric));
+        let (width, view_h, font) = (
+            470.0,
+            230.0,
+            crate::theme::lyric_font_for("Inter", crate::preset::Weight::Bold, 30.0, lyric),
+        );
         let lh = 30.0 * 1.333;
-        let toks = line_synced_parts(&Line { start: 0, dur: 1000, text: lyric.into(), ..Default::default() }).iter().flat_map(split_part).collect();
+        let toks = line_synced_parts(&Line {
+            start: 0,
+            dur: 1000,
+            text: lyric.into(),
+            ..Default::default()
+        })
+        .iter()
+        .flat_map(split_part)
+        .collect();
         let (words, galleys) = ctx.fonts_mut(|f| {
             let fl = flow(f, toks, &font, width, lh, Align::Left, false);
-            let gs: Vec<Arc<Galley>> = fl.words.iter().map(|w| f.layout_no_wrap(w.text.clone(), font.clone(), Color32::WHITE)).collect();
+            let gs: Vec<Arc<Galley>> = fl
+                .words
+                .iter()
+                .map(|w| f.layout_no_wrap(w.text.clone(), font.clone(), Color32::WHITE))
+                .collect();
             (fl.words, gs)
         });
         let labels = ctx.fonts_mut(|f| {
-            ["Before (0.2.28): the 6th row is being sung, off the bottom", "After: the view pages down with it"].map(|t| f.layout_no_wrap(t.into(), crate::theme::semibold(16.0), Color32::WHITE))
+            [
+                "Before (0.2.28): the 6th row is being sung, off the bottom",
+                "After: the view pages down with it",
+            ]
+            .map(|t| f.layout_no_wrap(t.into(), crate::theme::semibold(16.0), Color32::WHITE))
         });
         let atlas = ctx.fonts(|f| f.image());
         let sung_row = 5.0;
@@ -2487,7 +3430,14 @@ mod tests {
         for (k, top) in tops.iter().enumerate() {
             let x0 = pad + col * k as f32;
             let (v0, v1) = (60.0, 60.0 + view_h);
-            blit(&mut img, &atlas, pos2(x0, 20.0), &labels[k], [200, 196, 210], (0.0, ih as f32));
+            blit(
+                &mut img,
+                &atlas,
+                pos2(x0, 20.0),
+                &labels[k],
+                [200, 196, 210],
+                (0.0, ih as f32),
+            );
             // The view's frame.
             for x in (x0 - 10.0) as u32..(x0 + width + 10.0) as u32 {
                 for y in [v0 as u32 - 1, v1 as u32] {
@@ -2496,8 +3446,21 @@ mod tests {
             }
             for (w, g) in words.iter().zip(&galleys) {
                 let row = (w.pos.y / lh).floor();
-                let rgb = if row < sung_row { [242, 240, 245] } else if row == sung_row { [196, 160, 255] } else { [110, 106, 120] };
-                blit(&mut img, &atlas, pos2(x0 + w.pos.x, v0 + w.pos.y - top), g, rgb, (v0, v1));
+                let rgb = if row < sung_row {
+                    [242, 240, 245]
+                } else if row == sung_row {
+                    [196, 160, 255]
+                } else {
+                    [110, 106, 120]
+                };
+                blit(
+                    &mut img,
+                    &atlas,
+                    pos2(x0 + w.pos.x, v0 + w.pos.y - top),
+                    g,
+                    rgb,
+                    (v0, v1),
+                );
             }
         }
         let out = std::env::var("YTM_SHOT").unwrap_or_else(|_| "paging-before-after.png".into());
@@ -2515,21 +3478,35 @@ mod tests {
         for _ in 0..2 {
             let _ = ctx.run_ui(Default::default(), |_| {});
         }
-        let titles = ["عمرو دياب - تملي معاك", "עומר אדם - תגידו לה", "Fairuz - نسم علينا الهوى (Live)"];
+        let titles = [
+            "عمرو دياب - تملي معاك",
+            "עומר אדם - תגידו לה",
+            "Fairuz - نسم علينا الهوى (Live)",
+        ];
         let lyric = "يا ليل الصب متى غده أقيام الساعة موعده رقد السمار فأرقه أسف للبين يردده";
         let (col, width) = (560.0, 470.0);
         let title_font = crate::theme::semibold(26.0);
-        let lyric_font = crate::theme::lyric_font_for("Inter", crate::preset::Weight::Bold, 30.0, lyric);
+        let lyric_font =
+            crate::theme::lyric_font_for("Inter", crate::preset::Weight::Bold, 30.0, lyric);
         // (position, galley) for everything drawn.
         let mut draw: Vec<(Pos2, Arc<Galley>)> = Vec::new();
         ctx.fonts_mut(|f| {
             for (i, label) in ["Before (0.2.28)", "After"].into_iter().enumerate() {
-                draw.push((pos2(30.0 + col * i as f32, 20.0), f.layout_no_wrap(label.into(), crate::theme::bold(20.0), Color32::WHITE)));
+                draw.push((
+                    pos2(30.0 + col * i as f32, 20.0),
+                    f.layout_no_wrap(label.into(), crate::theme::bold(20.0), Color32::WHITE),
+                ));
             }
             for (k, t) in titles.iter().enumerate() {
                 let y = 70.0 + k as f32 * 50.0;
-                draw.push((pos2(30.0, y), f.layout_no_wrap(t.to_string(), title_font.clone(), Color32::WHITE)));
-                draw.push((pos2(30.0 + col, y), f.layout_job(crate::bidi::job(t, title_font.clone(), Color32::WHITE))));
+                draw.push((
+                    pos2(30.0, y),
+                    f.layout_no_wrap(t.to_string(), title_font.clone(), Color32::WHITE),
+                ));
+                draw.push((
+                    pos2(30.0 + col, y),
+                    f.layout_job(crate::bidi::job(t, title_font.clone(), Color32::WHITE)),
+                ));
             }
             // Lyrics: the old view put the words left to right, wrapping at the width; the
             // new one from the right.
@@ -2545,10 +3522,29 @@ mod tests {
                 draw.push((pos2(30.0, y) + at, g));
                 at.x += w + space;
             }
-            let toks = line_synced_parts(&Line { start: 0, dur: 1000, text: lyric.into(), ..Default::default() }).iter().flat_map(split_part).collect();
-            let fl = flow(f, toks, &lyric_font, width, 30.0 * 1.333, Align::Right, true);
+            let toks = line_synced_parts(&Line {
+                start: 0,
+                dur: 1000,
+                text: lyric.into(),
+                ..Default::default()
+            })
+            .iter()
+            .flat_map(split_part)
+            .collect();
+            let fl = flow(
+                f,
+                toks,
+                &lyric_font,
+                width,
+                30.0 * 1.333,
+                Align::Right,
+                true,
+            );
             for w in fl.words {
-                draw.push((pos2(30.0 + col, y) + w.pos.to_vec2(), f.layout_no_wrap(w.text.clone(), lyric_font.clone(), Color32::WHITE)));
+                draw.push((
+                    pos2(30.0 + col, y) + w.pos.to_vec2(),
+                    f.layout_no_wrap(w.text.clone(), lyric_font.clone(), Color32::WHITE),
+                ));
             }
         });
         let atlas = ctx.fonts(|f| f.image());
@@ -2568,7 +3564,12 @@ mod tests {
 
     #[test]
     fn line_synced_words_are_staggered() {
-        let l = Line { start: 2000, dur: 3000, text: "one two  three".into(), ..Default::default() };
+        let l = Line {
+            start: 2000,
+            dur: 3000,
+            text: "one two  three".into(),
+            ..Default::default()
+        };
         let p = line_synced_parts(&l);
         let words: Vec<_> = p.iter().filter(|p| !p.text.trim().is_empty()).collect();
         assert_eq!(words[1].start, 2050);
@@ -2581,7 +3582,11 @@ mod tests {
         let w = letter_waves(4, 1.0, 0.9);
         assert!(w[0].0 < w[3].0);
         // Zero-duration words float all letters together.
-        assert!(letter_waves(3, 0.0, 0.9).iter().all(|w| w.0 == 0.0 && (w.1 - 0.9).abs() < 1e-9));
+        assert!(
+            letter_waves(3, 0.0, 0.9)
+                .iter()
+                .all(|w| w.0 == 0.0 && (w.1 - 0.9).abs() < 1e-9)
+        );
     }
 
     #[test]
@@ -2593,7 +3598,13 @@ mod tests {
 
     #[test]
     fn gradient_is_soft_and_never_a_box() {
-        let look = WordLook { opacity: 1.0, start: 0.5, end: 0.6, glow: 0.0, glow_alpha: 0.5 };
+        let look = WordLook {
+            opacity: 1.0,
+            start: 0.5,
+            end: 0.6,
+            glow: 0.0,
+            glow_alpha: 0.5,
+        };
         let word = Rect::from_min_size(pos2(0.0, 0.0), vec2(100.0, 40.0));
         let (f, cuts) = lit_gradient(&word, 0, 1, word, &look, false, false);
         assert_eq!(f(10.0), 1.0);

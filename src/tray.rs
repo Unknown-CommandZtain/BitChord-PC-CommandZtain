@@ -29,13 +29,21 @@ pub struct Tray {
 
 impl Tray {
     /// `wake` is called (from the UI thread's message loop) after each click.
-    pub fn new(icon: &crate::appicon::Variant, wake: impl Fn() + Send + Sync + Clone + 'static) -> anyhow::Result<Self> {
+    pub fn new(
+        icon: &crate::appicon::Variant,
+        wake: impl Fn() + Send + Sync + Clone + 'static,
+    ) -> anyhow::Result<Self> {
         // The handlers are process-wide and can only be set once.
         static HANDLERS: Once = Once::new();
         HANDLERS.call_once(|| {
             let w = wake.clone();
             TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
-                if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+                if let TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } = e
+                {
                     push(Cmd::Show, &w);
                 }
             }));
@@ -46,7 +54,9 @@ impl Tray {
             }));
         });
 
-        let png = icon.rgba(32).ok_or_else(|| anyhow::anyhow!("icon doesn't decode"))?;
+        let png = icon
+            .rgba(32)
+            .ok_or_else(|| anyhow::anyhow!("icon doesn't decode"))?;
         #[cfg(not(target_os = "linux"))]
         return Ok(Self { _icon: build(png)? });
         #[cfg(target_os = "linux")]
@@ -121,7 +131,8 @@ mod gtk_thread {
             let res = super::build(png).map(|icon| ICON.with(|i| *i.borrow_mut() = Some(icon)));
             let _ = tx.send(res.map_err(|e| e.to_string()));
         });
-        rx.recv_timeout(Duration::from_secs(5))?.map_err(|e| anyhow::anyhow!(e))
+        rx.recv_timeout(Duration::from_secs(5))?
+            .map_err(|e| anyhow::anyhow!(e))
     }
 
     pub fn hide() {

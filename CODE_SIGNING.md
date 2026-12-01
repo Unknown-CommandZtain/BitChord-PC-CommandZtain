@@ -1,21 +1,27 @@
-# Code signing policy
+﻿# Windows Code-Signing Policy
 
-Windows releases are built from this repository by [GitHub Actions](.github/workflows/release.yml); nothing is built or signed on a personal machine.
+## v2.5.1 release status
 
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+The Windows MSI, Setup.exe, and portable executable distributed with v2.5.1 are unsigned.
 
-## Team
+- They do not carry an Authenticode signature.
+- Windows cannot use a verified publisher identity from these files.
+- No SignPath signing or certificate-backed publisher identity is claimed for this release.
 
-- Committers and reviewers: [grapedjuice](https://github.com/grapedjuice)
-- Approvers: [grapedjuice](https://github.com/grapedjuice)
+Windows may display an unknown-publisher or reputation warning. This document does not ask users to disable Windows security protections or treat a warning as proof that a file is safe.
 
-## Privacy
+## Verify downloaded packages
 
-bitchord only talks to the services it needs to play your music:
+The GitHub release includes `SHA256SUMS.txt`. From PowerShell, calculate a downloaded package hash with:
 
-- **YouTube Music and Google** (`music.youtube.com`, `youtube.com`, `googlevideo.com`, `accounts.google.com`) for browsing, playback, likes, playlists and sign-in. Your sign-in cookie stays on your PC.
-- **Better Lyrics** (`lyrics.api.dacubeking.com`) receives the song's YouTube ID, title, artist, album and length to find synced lyrics.
-- **GitHub** (`github.com`) to download `yt-dlp` when an age-restricted song is played on an account without Premium, and to refresh it weekly after that.
-- **Discord**, through the Discord app on your PC, when the "Show what I'm playing on Discord" setting is on.
+```powershell
+Get-FileHash .\BitChord-PC-CommandZtain-v2.5.1-win64.msi -Algorithm SHA256
+```
 
-It sends no analytics or telemetry, and nothing goes to the developer.
+Compare the resulting SHA-256 value with the corresponding entry in `SHA256SUMS.txt` obtained from the project release page.
+
+A matching checksum confirms that the file matches the published checksum value. It does not independently establish the publisher identity or guarantee that software is harmless.
+
+## Future releases
+
+If a future release is digitally signed, its release documentation will identify the signing status and publisher certificate details. Do not assume that a future or previous build is signed based on this policy.

@@ -46,8 +46,19 @@ async fn ensure(http: &reqwest::Client, data_dir: &Path) -> anyhow::Result<PathB
         return Ok(bin);
     }
     log::info!("downloading yt-dlp");
-    let bytes = http.get(URL).timeout(Duration::from_secs(120)).send().await?.error_for_status()?.bytes().await?;
-    anyhow::ensure!(bytes.len() > 1_000_000, "yt-dlp download looks truncated ({} bytes)", bytes.len());
+    let bytes = http
+        .get(URL)
+        .timeout(Duration::from_secs(120))
+        .send()
+        .await?
+        .error_for_status()?
+        .bytes()
+        .await?;
+    anyhow::ensure!(
+        bytes.len() > 1_000_000,
+        "yt-dlp download looks truncated ({} bytes)",
+        bytes.len()
+    );
     let tmp = bin.with_extension("part");
     std::fs::write(&tmp, &bytes)?;
     #[cfg(unix)]
@@ -59,24 +70,42 @@ async fn ensure(http: &reqwest::Client, data_dir: &Path) -> anyhow::Result<PathB
     Ok(bin)
 }
 
-pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, video_id: &str) -> anyhow::Result<Stream> {
+pub async fn resolve(
+    http: &reqwest::Client,
+    data_dir: &Path,
+    cookie: &str,
+    video_id: &str,
+) -> anyhow::Result<Stream> {
     let bin = ensure(http, data_dir).await?;
     let data_dir = data_dir.to_owned();
     let (cookie, video_id) = (cookie.to_owned(), video_id.to_owned());
-    let mut s = tokio::task::spawn_blocking(move || run(&bin, &data_dir, &video_id, &cookie)).await??;
+    let mut s =
+        tokio::task::spawn_blocking(move || run(&bin, &data_dir, &video_id, &cookie)).await??;
     // The range downloader needs the exact size; yt-dlp sometimes only estimates it.
     if s.size == 0 {
-        let head = http.head(&s.url).header("User-Agent", &s.user_agent).send().await?.error_for_status()?;
+        let head = http
+            .head(&s.url)
+            .header("User-Agent", &s.user_agent)
+            .send()
+            .await?
+            .error_for_status()?;
         // Not `content_length()`: for a HEAD response that reports the empty body.
-        let len = head.headers().get(reqwest::header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
-        s.size = len.filter(|&n| n > 0).ok_or_else(|| anyhow::anyhow!("unknown stream size"))?;
+        let len = head
+            .headers()
+            .get(reqwest::header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
+        s.size = len
+            .filter(|&n| n > 0)
+            .ok_or_else(|| anyhow::anyhow!("unknown stream size"))?;
     }
     Ok(s)
 }
 
 fn run(bin: &Path, data_dir: &Path, video_id: &str, cookie: &str) -> anyhow::Result<Stream> {
     // Unique name per call; removed on every exit path by the guard below.
-    let nonce = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let nonce = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
     let jar = data_dir.join(format!("cookies-{nonce}.txt"));
     struct Remove<'a>(&'a Path);
     impl Drop for Remove<'_> {
@@ -88,16 +117,28 @@ fn run(bin: &Path, data_dir: &Path, video_id: &str, cookie: &str) -> anyhow::Res
     let mut txt = String::from("# Netscape HTTP Cookie File\n");
     for kv in cookie.split(';') {
         if let Some((k, v)) = kv.trim().split_once('=') {
-            txt.push_str(&format!(".youtube.com\tTRUE\t/\tTRUE\t2147483647\t{k}\t{v}\n"));
+            txt.push_str(&format!(
+                ".youtube.com\tTRUE\t/\tTRUE\t2147483647\t{k}\t{v}\n"
+            ));
         }
     }
     std::fs::write(&jar, txt)?;
 
     let mut cmd = Command::new(bin);
-    cmd.args(["--js-runtimes", "node", "--no-warnings", "--no-playlist", "--no-cache-dir", "-f", "140/bestaudio[ext=m4a]", "-j", "--cookies"])
-        .arg(&jar)
-        .args(crate::proxy::ytdlp_args())
-        .arg(format!("https://music.youtube.com/watch?v={video_id}"));
+    cmd.args([
+        "--js-runtimes",
+        "node",
+        "--no-warnings",
+        "--no-playlist",
+        "--no-cache-dir",
+        "-f",
+        "140/bestaudio[ext=m4a]",
+        "-j",
+        "--cookies",
+    ])
+    .arg(&jar)
+    .args(crate::proxy::ytdlp_args())
+    .arg(format!("https://music.youtube.com/watch?v={video_id}"));
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -113,8 +154,15 @@ fn run(bin: &Path, data_dir: &Path, video_id: &str, cookie: &str) -> anyhow::Res
     }
     // A stuck run (yt-dlp or its Node child hung on the network) would leave the song
     // buffering for good: give it a minute and a half, then end its process tree.
-    let child = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
-    let (pid, done) = (child.id(), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    let child = cmd
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    let (pid, done) = (
+        child.id(),
+        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    );
     let watch = done.clone();
     std::thread::spawn(move || {
         for _ in 0..90 {
@@ -128,7 +176,9 @@ fn run(bin: &Path, data_dir: &Path, video_id: &str, cookie: &str) -> anyhow::Res
         {
             use std::os::windows::process::CommandExt;
             let mut kill = Command::new("taskkill");
-            kill.args(["/PID", &pid.to_string(), "/T", "/F"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            kill.args(["/PID", &pid.to_string(), "/T", "/F"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
             kill.creation_flags(0x0800_0000);
             let _ = kill.status();
         }
@@ -143,7 +193,10 @@ fn run(bin: &Path, data_dir: &Path, video_id: &str, cookie: &str) -> anyhow::Res
     let out = out?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
-        let line = err.lines().rfind(|l| l.contains("ERROR")).unwrap_or("yt-dlp failed");
+        let line = err
+            .lines()
+            .rfind(|l| l.contains("ERROR"))
+            .unwrap_or("yt-dlp failed");
         anyhow::bail!("{}", line.trim_start_matches("ERROR: ").trim());
     }
     let v: Value = serde_json::from_slice(&out.stdout)?;
@@ -156,14 +209,24 @@ fn run(bin: &Path, data_dir: &Path, video_id: &str, cookie: &str) -> anyhow::Res
         .filter(|l| !l.starts_with('#'))
         .filter_map(|l| {
             let f: Vec<&str> = l.split('\t').collect();
-            (f.len() >= 7 && f[0].trim_start_matches('.').eq_ignore_ascii_case("youtube.com")).then(|| format!("{}={}; Domain=.youtube.com", f[5], f[6]))
+            (f.len() >= 7
+                && f[0]
+                    .trim_start_matches('.')
+                    .eq_ignore_ascii_case("youtube.com"))
+            .then(|| format!("{}={}; Domain=.youtube.com", f[5], f[6]))
         })
         .collect();
     Ok(Stream {
         replaced,
-        url: v["url"].as_str().ok_or_else(|| anyhow::anyhow!("yt-dlp returned no URL"))?.to_owned(),
+        url: v["url"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("yt-dlp returned no URL"))?
+            .to_owned(),
         size: v["filesize"].as_u64().unwrap_or(0),
         duration_ms: v["duration"].as_f64().map_or(0, |d| (d * 1000.0) as u64),
-        user_agent: v["http_headers"]["User-Agent"].as_str().unwrap_or_default().to_owned(),
+        user_agent: v["http_headers"]["User-Agent"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
     })
 }

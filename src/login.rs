@@ -42,8 +42,12 @@ impl Site {
 
     fn start(self) -> &'static str {
         match self {
-            Site::Google => "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F",
-            Site::Spotify => "https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F",
+            Site::Google => {
+                "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F"
+            }
+            Site::Spotify => {
+                "https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F"
+            }
         }
     }
 
@@ -86,7 +90,11 @@ pub fn spawn(site: Site, profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send
         .spawn(move || {
             let res = std::env::current_exe().and_then(|exe| {
                 let mut cmd = std::process::Command::new(exe);
-                crate::proxy::pass_to(&mut cmd);
+                let relay_purpose = match site {
+                    Site::Google => crate::proxy::RelayPurpose::Google,
+                    Site::Spotify => crate::proxy::RelayPurpose::Spotify,
+                };
+                crate::proxy::pass_to(&mut cmd, relay_purpose)?;
                 cmd.arg(site.flag())
                     .arg(&profile_dir)
                     .stdin(std::process::Stdio::null())
@@ -105,7 +113,10 @@ pub fn spawn(site: Site, profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send
                     } else if line == "cancelled" {
                         Outcome::Cancelled
                     } else {
-                        Outcome::Failed(format!("sign-in window exited unexpectedly ({})", out.status))
+                        Outcome::Failed(format!(
+                            "sign-in window exited unexpectedly ({})",
+                            out.status
+                        ))
                     }
                 }
             })
@@ -145,16 +156,29 @@ impl<'a> BuildIn<'a> for WebViewBuilder<'a> {
 
 /// The cookies the browser would send to `url`.
 #[cfg(not(target_os = "macos"))]
-fn cookies_for(webview: &wry::WebView, url: &str) -> wry::Result<Vec<wry::cookie::Cookie<'static>>> {
+fn cookies_for(
+    webview: &wry::WebView,
+    url: &str,
+) -> wry::Result<Vec<wry::cookie::Cookie<'static>>> {
     webview.cookies_for_url(url)
 }
 
 /// On macOS wry's `cookies_for_url` keeps only cookies set for exactly the page's host, so
 /// Google's, set for `.youtube.com`, never came back and signing in never finished.
 #[cfg(target_os = "macos")]
-fn cookies_for(webview: &wry::WebView, url: &str) -> wry::Result<Vec<wry::cookie::Cookie<'static>>> {
-    let host = url::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
-    Ok(webview.cookies()?.into_iter().filter(|c| c.domain().is_some_and(|d| domain_matches(&host, d))).collect())
+fn cookies_for(
+    webview: &wry::WebView,
+    url: &str,
+) -> wry::Result<Vec<wry::cookie::Cookie<'static>>> {
+    let host = url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_default();
+    Ok(webview
+        .cookies()?
+        .into_iter()
+        .filter(|c| c.domain().is_some_and(|d| domain_matches(&host, d)))
+        .collect())
 }
 
 /// Whether a cookie for `domain` (".youtube.com", "youtube.com", "music.youtube.com")
@@ -174,7 +198,10 @@ pub fn forget(profile_dir: &std::path::Path) {
         match std::fs::remove_dir_all(profile_dir) {
             Ok(()) => return,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
-            Err(e) if tries == 10 => log::warn!("couldn't delete the sign-in window's profile {}: {e}", profile_dir.display()),
+            Err(e) if tries == 10 => log::warn!(
+                "couldn't delete the sign-in window's profile {}: {e}",
+                profile_dir.display()
+            ),
             Err(_) => std::thread::sleep(std::time::Duration::from_millis(500)),
         }
     }
@@ -193,7 +220,12 @@ fn store_id(profile_dir: &std::path::Path) -> [u8; 16] {
     {
         return id;
     }
-    let seed = format!("{} {:?} {}", profile_dir.display(), std::time::SystemTime::now(), std::process::id());
+    let seed = format!(
+        "{} {:?} {}",
+        profile_dir.display(),
+        std::time::SystemTime::now(),
+        std::process::id()
+    );
     let mut id = [0u8; 16];
     id.copy_from_slice(&sha1::Sha1::digest(seed)[..16]);
     let _ = std::fs::create_dir_all(profile_dir);
@@ -220,7 +252,9 @@ fn run(site: Site, profile_dir: PathBuf) -> anyhow::Result<Outcome> {
         // WKWebView's own user agent has no "Version/… Safari/…", so YouTube Music takes it
         // for an unknown browser and shows "not optimized for your browser" instead of the
         // site. Say it's Safari, which is the engine it is.
-        builder.with_data_store_identifier(store).with_user_agent(SAFARI_UA)
+        builder
+            .with_data_store_identifier(store)
+            .with_user_agent(SAFARI_UA)
     };
     // Google binds a sign-in from a browser that offers device-bound sessions to a key
     // only that browser holds (`__Secure-1PSIDRTS`, renewed every 10 minutes), so the
@@ -246,7 +280,11 @@ fn run(site: Site, profile_dir: PathBuf) -> anyhow::Result<Outcome> {
                     if let Some(c) = cookies.iter().find(|c| c.name() == site.session_cookie()) {
                         outcome = Outcome::Cookie(match site {
                             Site::Spotify => c.value().to_owned(),
-                            Site::Google => cookies.iter().map(|c| format!("{}={}", c.name(), c.value())).collect::<Vec<_>>().join("; "),
+                            Site::Google => cookies
+                                .iter()
+                                .map(|c| format!("{}={}", c.name(), c.value()))
+                                .collect::<Vec<_>>()
+                                .join("; "),
                         });
                         *flow = ControlFlow::Exit;
                     }
@@ -256,7 +294,10 @@ fn run(site: Site, profile_dir: PathBuf) -> anyhow::Result<Outcome> {
                     *flow = ControlFlow::Exit;
                 }
             },
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => *flow = ControlFlow::Exit,
             _ => {}
         }
     });

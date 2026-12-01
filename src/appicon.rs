@@ -16,14 +16,22 @@ pub struct Variant {
 
 macro_rules! variant {
     ($id:literal, $name:literal) => {
-        Variant { id: $id, name: $name, ico: include_bytes!(concat!("../assets/icon/variants/", $id, ".ico")) }
+        Variant {
+            id: $id,
+            name: $name,
+            ico: include_bytes!(concat!("../assets/icon/variants/", $id, ".ico")),
+        }
     };
 }
 
 pub const CLASSIC: &str = "classic";
 
 pub static ALL: &[Variant] = &[
-    Variant { id: CLASSIC, name: "BitChord", ico: include_bytes!("../assets/icon/icon.ico") },
+    Variant {
+        id: CLASSIC,
+        name: "BitChord",
+        ico: include_bytes!("../assets/icon/icon.ico"),
+    },
     variant!("official", "Original"),
     variant!("smilering", "Smile ring"),
     variant!("gear", "Rust gear"),
@@ -54,19 +62,33 @@ impl Variant {
     /// Pixels at `size` px, for the window and tray icons.
     pub fn rgba(&self, size: u32) -> Option<image::RgbaImage> {
         let img = image::load_from_memory(self.png(size)).ok()?.into_rgba8();
-        Some(if img.width() == size { img } else { image::imageops::resize(&img, size, size, image::imageops::FilterType::Lanczos3) })
+        Some(if img.width() == size {
+            img
+        } else {
+            image::imageops::resize(&img, size, size, image::imageops::FilterType::Lanczos3)
+        })
     }
 
     pub fn icon_data(&self) -> Option<egui::IconData> {
         let img = self.rgba(256)?;
-        Some(egui::IconData { width: img.width(), height: img.height(), rgba: img.into_raw() })
+        Some(egui::IconData {
+            width: img.width(),
+            height: img.height(),
+            rgba: img.into_raw(),
+        })
     }
 }
 
 /// (width, PNG bytes) of each entry. A width byte of 0 means 256.
 fn ico_entries(ico: &'static [u8]) -> Vec<(u32, &'static [u8])> {
-    let u16_at = |i: usize| ico.get(i..i + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize);
-    let u32_at = |i: usize| ico.get(i..i + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
+    let u16_at = |i: usize| {
+        ico.get(i..i + 2)
+            .map(|b| u16::from_le_bytes([b[0], b[1]]) as usize)
+    };
+    let u32_at = |i: usize| {
+        ico.get(i..i + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
+    };
     let n = u16_at(4).unwrap_or(0);
     (0..n)
         .filter_map(|i| {
@@ -108,7 +130,8 @@ mod window {
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
     use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateIconFromResourceEx, DestroyIcon, HICON, ICON_BIG, ICON_SMALL, LR_DEFAULTCOLOR, SM_CXICON, SM_CXSMICON, SendMessageW, WM_SETICON,
+        CreateIconFromResourceEx, DestroyIcon, HICON, ICON_BIG, ICON_SMALL, LR_DEFAULTCOLOR,
+        SM_CXICON, SM_CXSMICON, SendMessageW, WM_SETICON,
     };
 
     use super::Variant;
@@ -127,9 +150,21 @@ mod window {
             let dpi = GetDpiForWindow(hwnd);
             for (kind, metric) in [(ICON_BIG, SM_CXICON), (ICON_SMALL, SM_CXSMICON)] {
                 let px = GetSystemMetricsForDpi(metric, dpi).max(16);
-                match CreateIconFromResourceEx(v.png(px as u32), true, 0x0003_0000, px, px, LR_DEFAULTCOLOR) {
+                match CreateIconFromResourceEx(
+                    v.png(px as u32),
+                    true,
+                    0x0003_0000,
+                    px,
+                    px,
+                    LR_DEFAULTCOLOR,
+                ) {
                     Ok(icon) => {
-                        SendMessageW(hwnd, WM_SETICON, Some(WPARAM(kind as usize)), Some(LPARAM(icon.0 as isize)));
+                        SendMessageW(
+                            hwnd,
+                            WM_SETICON,
+                            Some(WPARAM(kind as usize)),
+                            Some(LPARAM(icon.0 as isize)),
+                        );
                         made.push(icon.0 as usize);
                     }
                     Err(e) => log::warn!("app icon {}: {e}", v.id),
@@ -173,10 +208,14 @@ fn icon_file(v: &Variant, data_dir: &Path) -> anyhow::Result<PathBuf> {
 mod shortcuts {
     use std::path::{Path, PathBuf};
 
-    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, IPersistFile, STGM_READ};
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+        CoTaskMemFree, IPersistFile, STGM_READ,
+    };
     use windows::Win32::UI::Shell::{
-        FOLDERID_CommonPrograms, FOLDERID_Desktop, FOLDERID_Programs, FOLDERID_PublicDesktop, IShellLinkW, KF_FLAG_DEFAULT, SHCNE_ASSOCCHANGED, SHCNE_UPDATEITEM,
-        SHCNF_IDLIST, SHCNF_PATHW, SHChangeNotify, SHGetKnownFolderPath, ShellLink,
+        FOLDERID_CommonPrograms, FOLDERID_Desktop, FOLDERID_Programs, FOLDERID_PublicDesktop,
+        IShellLinkW, KF_FLAG_DEFAULT, SHCNE_ASSOCCHANGED, SHCNE_UPDATEITEM, SHCNF_IDLIST,
+        SHCNF_PATHW, SHChangeNotify, SHGetKnownFolderPath, ShellLink,
     };
     use windows::core::{GUID, HSTRING, Interface, PCWSTR};
 
@@ -185,7 +224,11 @@ mod shortcuts {
     /// How many shortcuts were changed or created.
     pub fn sync(v: &Variant, data_dir: &Path) -> anyhow::Result<usize> {
         let exe = std::env::current_exe()?;
-        let icon = if v.id == super::CLASSIC { exe.clone() } else { super::icon_file(v, data_dir)? };
+        let icon = if v.id == super::CLASSIC {
+            exe.clone()
+        } else {
+            super::icon_file(v, data_dir)?
+        };
         // SAFETY: COM on this thread only, for the shell link objects below.
         let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         if hr.is_err() {
@@ -221,7 +264,9 @@ mod shortcuts {
     /// The per-user Start menu link, created when missing and repointed when stale.
     /// Returns the link when it had to be written.
     fn start_menu(exe: &Path, icon: &Path) -> anyhow::Result<Option<PathBuf>> {
-        let Some(dir) = known_folder(&FOLDERID_Programs) else { return Ok(None) };
+        let Some(dir) = known_folder(&FOLDERID_Programs) else {
+            return Ok(None);
+        };
         let lnk = dir.join("BitChord.lnk");
         if lnk.exists() && !points_elsewhere(&lnk, exe) {
             // The link is ours: only the icon may need catching up with the theme.
@@ -246,9 +291,18 @@ mod shortcuts {
     fn points_elsewhere(lnk: &Path, exe: &Path) -> bool {
         // SAFETY: COM calls on an object this function owns, with buffers it owns.
         unsafe {
-            let Ok(link) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER) else { return true };
-            let Ok(file) = link.cast::<IPersistFile>() else { return true };
-            if file.Load(&HSTRING::from(lnk.as_os_str()), STGM_READ).is_err() {
+            let Ok(link) =
+                CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER)
+            else {
+                return true;
+            };
+            let Ok(file) = link.cast::<IPersistFile>() else {
+                return true;
+            };
+            if file
+                .Load(&HSTRING::from(lnk.as_os_str()), STGM_READ)
+                .is_err()
+            {
                 return true;
             }
             let mut buf = [0u16; 1024];
@@ -275,7 +329,11 @@ mod shortcuts {
             link.GetIconLocation(&mut buf, &mut index)?;
             let current = from_wide(&buf);
             // No icon of its own means the exe's, which is the classic one.
-            let showing = if current.as_os_str().is_empty() { exe.to_owned() } else { current };
+            let showing = if current.as_os_str().is_empty() {
+                exe.to_owned()
+            } else {
+                current
+            };
             if same_file(&showing, icon) && index == 0 {
                 return Ok(false);
             }
@@ -286,13 +344,19 @@ mod shortcuts {
     }
 
     fn shortcut_files() -> Vec<PathBuf> {
-        let mut dirs: Vec<(PathBuf, usize)> = [FOLDERID_Programs, FOLDERID_CommonPrograms, FOLDERID_Desktop, FOLDERID_PublicDesktop]
-            .iter()
-            .filter_map(known_folder)
-            .map(|d| (d, 2))
-            .collect();
+        let mut dirs: Vec<(PathBuf, usize)> = [
+            FOLDERID_Programs,
+            FOLDERID_CommonPrograms,
+            FOLDERID_Desktop,
+            FOLDERID_PublicDesktop,
+        ]
+        .iter()
+        .filter_map(known_folder)
+        .map(|d| (d, 2))
+        .collect();
         if let Some(appdata) = std::env::var_os("APPDATA") {
-            let pinned = PathBuf::from(appdata).join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned");
+            let pinned = PathBuf::from(appdata)
+                .join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned");
             dirs.push((pinned.join("TaskBar"), 1));
             dirs.push((pinned.join("StartMenu"), 1));
         }
@@ -309,7 +373,9 @@ mod shortcuts {
     }
 
     fn collect(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
         for e in entries.flatten() {
             let p = e.path();
             if p.is_dir() {
@@ -339,7 +405,9 @@ mod shortcuts {
 
     fn same_file(a: &Path, b: &Path) -> bool {
         let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_owned());
-        canon(a).to_string_lossy().eq_ignore_ascii_case(&canon(b).to_string_lossy())
+        canon(a)
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&canon(b).to_string_lossy())
     }
 }
 
@@ -358,9 +426,15 @@ mod tests {
     fn every_icon_has_every_size() {
         for v in ALL {
             let sizes: Vec<u32> = ico_entries(v.ico).iter().map(|(w, _)| *w).collect();
-            assert!(sizes.contains(&16) && sizes.contains(&32) && sizes.contains(&256), "{}: {sizes:?}", v.id);
+            assert!(
+                sizes.contains(&16) && sizes.contains(&32) && sizes.contains(&256),
+                "{}: {sizes:?}",
+                v.id
+            );
             for size in [16, 24, 32, 56, 256] {
-                let img = v.rgba(size).unwrap_or_else(|| panic!("{} doesn't decode at {size}", v.id));
+                let img = v
+                    .rgba(size)
+                    .unwrap_or_else(|| panic!("{} doesn't decode at {size}", v.id));
                 assert_eq!(img.dimensions(), (size, size), "{}", v.id);
             }
         }

@@ -48,7 +48,10 @@ struct Raw {
 /// against the stream's own length, not the song row's, which can be another cut's.
 pub async fn segments(http: &reqwest::Client, video_id: &str) -> anyhow::Result<Vec<Segment>> {
     let hash = Sha256::digest(video_id.as_bytes());
-    let url = url::Url::parse_with_params(&format!("{API}/{:02x}{:02x}", hash[0], hash[1]), [("categories", CATEGORIES), ("actionType", "skip")])?;
+    let url = url::Url::parse_with_params(
+        &format!("{API}/{:02x}{:02x}", hash[0], hash[1]),
+        [("categories", CATEGORIES), ("actionType", "skip")],
+    )?;
     let resp = http.get(url).send().await?;
     // No video with that prefix has any.
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
@@ -60,7 +63,11 @@ pub async fn segments(http: &reqwest::Client, video_id: &str) -> anyhow::Result<
         .filter(|v| v.video_id == video_id)
         .flat_map(|v| v.segments)
         .filter(|s| s.action == "skip" && s.segment[1] > s.segment[0] + 0.5)
-        .map(|s| Segment { start: s.segment[0], end: s.segment[1], video_duration: s.duration })
+        .map(|s| Segment {
+            start: s.segment[0],
+            end: s.segment[1],
+            video_duration: s.duration,
+        })
         .collect();
     out.sort_by(|a, b| a.start.total_cmp(&b.start));
     Ok(out)

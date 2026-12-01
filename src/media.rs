@@ -24,7 +24,11 @@ impl Media {
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Option<Self> {
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
-        let config = PlatformConfig { display_name: "YT Music", dbus_name: "ytm_rs", hwnd };
+        let config = PlatformConfig {
+            display_name: "YT Music",
+            dbus_name: "ytm_rs",
+            hwnd,
+        };
         let mut controls = MediaControls::new(config)
             .map_err(|e| log::warn!("media controls unavailable: {e:?}"))
             .ok()?;
@@ -48,7 +52,14 @@ impl Media {
         })
     }
 
-    pub fn set_track(&mut self, title: &str, artist: &str, album: Option<&str>, cover: Option<&str>, secs: Option<u32>) {
+    pub fn set_track(
+        &mut self,
+        title: &str,
+        artist: &str,
+        album: Option<&str>,
+        cover: Option<&str>,
+        secs: Option<u32>,
+    ) {
         let _ = self.controls.set_metadata(MediaMetadata {
             title: Some(title),
             artist: Some(artist),
@@ -71,7 +82,13 @@ impl Media {
             MediaPlayback::Paused { progress: None }
         });
         #[cfg(windows)]
-        if let Some(bar) = self.thumbbar.as_ref().and_then(|c| c.try_borrow_mut().ok()).as_mut().and_then(|b| b.as_mut()) {
+        if let Some(bar) = self
+            .thumbbar
+            .as_ref()
+            .and_then(|c| c.try_borrow_mut().ok())
+            .as_mut()
+            .and_then(|b| b.as_mut())
+        {
             bar.set_playing(playing);
         }
     }

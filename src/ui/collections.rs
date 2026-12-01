@@ -28,8 +28,15 @@ impl App {
 
     fn start_load(&self, s: Start) {
         self.backend.request(match s.album {
-            true => Req::Album { id: s.id, load: s.load },
-            false => Req::Playlist { id: s.id, load: s.load, stream: s.stream },
+            true => Req::Album {
+                id: s.id,
+                load: s.load,
+            },
+            false => Req::Playlist {
+                id: s.id,
+                load: s.load,
+                stream: s.stream,
+            },
         });
     }
 
@@ -46,6 +53,9 @@ impl App {
     /// hearts everywhere. `changed`: load it again even if a load is under way.
     pub(super) fn request_liked(&mut self, changed: bool) {
         if self.logged_in {
+            self.liked_refresh_due =
+                std::time::Instant::now() + std::time::Duration::from_secs(300);
+
             self.load_list(LIKED_MUSIC, false, changed);
         }
     }
@@ -53,7 +63,11 @@ impl App {
     /// Likes made here show at once, in the hearts and in Liked Music as kept. (A whole
     /// reload asked for just before can still come back without them.)
     pub(super) fn set_liked(&mut self, tracks: &[Track], like: bool) {
-        log::debug!("like={like}: {} songs, e.g. {:?}", tracks.len(), tracks.iter().take(3).map(|t| &t.id).collect::<Vec<_>>());
+        log::debug!(
+            "like={like}: {} songs, e.g. {:?}",
+            tracks.len(),
+            tracks.iter().take(3).map(|t| &t.id).collect::<Vec<_>>()
+        );
         for t in tracks {
             if like {
                 self.liked.insert(t.id.clone());
@@ -67,13 +81,51 @@ impl App {
     /// Play a kept album or playlist from the start; one still coming in fills the queue
     /// as the rest arrives.
     pub(super) fn play_opened(&mut self, id: String, shuffled: bool) {
-        let Some(o) = self.opened(&id).filter(|o| !o.c.tracks.is_empty()) else { return };
+        if id == LIKED_MUSIC && self.liked_cache_restored && !self.jam.active() {
+            let mut local: Vec<Track> = self
+                .opened(&id)
+                .map(|o| {
+                    o.c.tracks
+                        .iter()
+                        .filter_map(crate::downloads::local_liked_track)
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            if local.is_empty() {
+                self.toast("No downloaded liked songs available");
+
+                return;
+            }
+
+            if shuffled {
+                shuffle(&mut local);
+            }
+
+            self.queue_source = Some(Target::Playlist(id));
+
+            self.play_list(local, 0);
+
+            return;
+        }
+        let Some(o) = self.opened(&id).filter(|o| !o.c.tracks.is_empty()) else {
+            return;
+        };
         let mut tracks = o.c.tracks.clone();
         if shuffled {
             shuffle(&mut tracks);
         }
-        let fill = self.receiving(&id).then(|| QueueFill { id: id.clone(), load: o.load, shuffled, ran_out: false });
-        self.queue_source = Some(if o.c.is_album { Target::Album(id) } else { Target::Playlist(id) });
+        let fill = self.receiving(&id).then(|| QueueFill {
+            id: id.clone(),
+            load: o.load,
+            shuffled,
+            ran_out: false,
+        });
+        self.queue_source = Some(if o.c.is_album {
+            Target::Album(id)
+        } else {
+            Target::Playlist(id)
+        });
         self.play_list_filling(tracks, 0, fill);
     }
 
@@ -89,15 +141,25 @@ impl App {
         let id = c.id.clone();
         let keep = self.keep_lists();
         let keep: Vec<&str> = keep.iter().map(String::as_str).collect();
-        let Some(arrival) = self.lists.arrived(load, c, more, &keep) else { return };
+        let Some(arrival) = self.lists.arrived(load, c, more, &keep) else {
+            return;
+        };
         if self.page_list() == Some(id.as_str()) {
             self.loading = false;
         }
+        if id == LIKED_MUSIC && !more {
+            self.liked_cache_restored = false;
+            self.liked_cache_saved_at = self.backend.liked_cache_saved_at();
+        }
+
         if id == LIKED_MUSIC
             && let Some(o) = self.lists.get(LIKED_MUSIC)
         {
             self.liked = o.c.tracks.iter().map(|t| t.id.clone()).collect();
-            log::debug!("hearts: {} liked (from Liked Music's first page or whole copy)", self.liked.len());
+            log::debug!(
+                "hearts: {} liked (from Liked Music's first page or whole copy)",
+                self.liked.len()
+            );
         }
         if let Arrival::Done(done) = arrival {
             self.load_done(&id, done);
@@ -116,11 +178,24 @@ impl App {
 
     /// A playlist's next page: onto the kept copy, and onto the queue when that was played
     /// before all of it was in. An empty last one also ends a load that failed.
-    pub(super) fn collection_more(&mut self, id: String, load: u64, tracks: Vec<Track>, set_ids: Vec<Option<String>>, more: bool) {
+    pub(super) fn collection_more(
+        &mut self,
+        id: String,
+        load: u64,
+        tracks: Vec<Track>,
+        set_ids: Vec<Option<String>>,
+        more: bool,
+    ) {
         let keep = self.keep_lists();
         let keep: Vec<&str> = keep.iter().map(String::as_str).collect();
-        let Some(page) = self.lists.page(&id, load, tracks, set_ids, more, &keep) else { return };
+        let Some(page) = self.lists.page(&id, load, tracks, set_ids, more, &keep) else {
+            return;
+        };
         if id == LIKED_MUSIC {
+            if !more {
+                self.liked_cache_restored = self.lists.get(LIKED_MUSIC).is_some();
+            }
+
             if page.kept {
                 self.liked.extend(page.tracks.iter().map(|t| t.id.clone()));
             }
@@ -156,13 +231,19 @@ impl App {
             Some(Target::Album(id) | Target::Playlist(id)) => Some(id.clone()),
             _ => None,
         };
-        self.page_list().map(str::to_owned).into_iter().chain(playing).collect()
+        self.page_list()
+            .map(str::to_owned)
+            .into_iter()
+            .chain(playing)
+            .collect()
     }
 
     /// The next songs of a playlist played before all of it was in join the queue.
     fn fill_queue(&mut self, id: &str, load: u64, tracks: Vec<Track>, more: bool) {
         let playing_it = self.queue_source == Some(Target::Playlist(id.to_owned()));
-        let Some(filled) = self.queue.fill_from(id, load, tracks, more, playing_it) else { return };
+        let Some(filled) = self.queue.fill_from(id, load, tracks, more, playing_it) else {
+            return;
+        };
         if filled.ran_out {
             self.next();
         } else if filled.was_at_end && !self.buffering {
@@ -180,13 +261,17 @@ impl App {
         let mut ids = HashSet::new();
         if let Some(home) = &self.home {
             for shelf in &home.shelves {
-                if shelf.title != "Listen again" && shelf.title != "Quick picks" { continue; }
+                if shelf.title != "Listen again" && shelf.title != "Quick picks" {
+                    continue;
+                }
                 match &shelf.kind {
                     ShelfKind::Cards(cards) => {
                         for card in cards {
                             ids.extend(card.links.iter().filter_map(|link| link.id.clone()));
                             if let Target::Song(track) = &card.target {
-                                ids.extend(track.artists.iter().filter_map(|artist| artist.id.clone()));
+                                ids.extend(
+                                    track.artists.iter().filter_map(|artist| artist.id.clone()),
+                                );
                             }
                         }
                     }
@@ -199,5 +284,43 @@ impl App {
             }
         }
         ids.into_iter().collect()
+    }
+}
+
+impl App {
+    /// COMMANDZTAIN_BUILD7_OFFLINE_LIKES
+    pub(super) fn restore_liked_cache(&mut self) {
+        self.liked_cache_restored = false;
+        self.liked_cache_saved_at = None;
+
+        if !self.logged_in {
+            return;
+        }
+
+        if let Some(collection) = self.backend.read_liked_cache() {
+            self.liked = collection.tracks.iter().map(|t| t.id.clone()).collect();
+
+            self.lists.restore_liked_snapshot(collection);
+
+            self.liked_cache_restored = true;
+            self.liked_cache_saved_at = self.backend.liked_cache_saved_at();
+        }
+    }
+
+    /// Periodically refresh while Liked songs is open.
+    /// No additional network polling during playback
+    /// on other pages.
+    pub(super) fn tick_liked_cache(&mut self, ctx: &egui::Context) {
+        if !self.logged_in || self.page_list() != Some(LIKED_MUSIC) {
+            return;
+        }
+
+        let now = std::time::Instant::now();
+
+        if now >= self.liked_refresh_due {
+            self.request_liked(false);
+        }
+
+        ctx.request_repaint_after(self.liked_refresh_due.saturating_duration_since(now));
     }
 }

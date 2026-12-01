@@ -39,7 +39,12 @@ pub fn new_code() -> String {
     use std::hash::{BuildHasher, Hasher};
     // RandomState is seeded randomly per process; mix in the time for each call.
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-    h.write_u128(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos());
+    h.write_u128(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos(),
+    );
     let mut n = h.finish();
     let chars = ALPHABET.as_bytes();
     (0..CODE_LEN)
@@ -53,7 +58,11 @@ pub fn new_code() -> String {
 
 /// `code` cleaned up (case, spaces, dashes) if it's a valid room code.
 pub fn normalize_code(code: &str) -> Option<String> {
-    let c: String = code.chars().filter(|c| !c.is_whitespace() && *c != '-').collect::<String>().to_ascii_uppercase();
+    let c: String = code
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect::<String>()
+        .to_ascii_uppercase();
     (c.len() == CODE_LEN && c.chars().all(|ch| ALPHABET.contains(ch))).then_some(c)
 }
 
@@ -92,7 +101,11 @@ impl Tick {
     /// Position now, given when (locally) it was at `pos`.
     pub fn position_at(&self, at: Instant) -> Duration {
         let pos = Duration::from_millis(self.pos);
-        if self.playing { pos + at.elapsed() } else { pos }
+        if self.playing {
+            pos + at.elapsed()
+        } else {
+            pos
+        }
     }
 }
 
@@ -100,14 +113,22 @@ impl Tick {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "k", rename_all = "lowercase")]
 pub enum Cmd {
-    Add { track: Track },
+    Add {
+        track: Track,
+    },
     /// Play next.
-    Next { track: Track },
+    Next {
+        track: Track,
+    },
     Toggle,
     Skip,
     Prev,
-    Seek { pos: u64 },
-    Jump { index: usize },
+    Seek {
+        pos: u64,
+    },
+    Jump {
+        index: usize,
+    },
 }
 
 impl Cmd {
@@ -120,15 +141,31 @@ impl Cmd {
 #[derive(Debug)]
 pub enum Event {
     /// Joined (or rejoined after a dropped connection).
-    Welcome { you: String, host: String, control: bool, queue: bool, members: Vec<Member> },
-    Members { host: String, members: Vec<Member> },
+    Welcome {
+        you: String,
+        host: String,
+        control: bool,
+        queue: bool,
+        members: Vec<Member>,
+    },
+    Members {
+        host: String,
+        members: Vec<Member>,
+    },
     /// What guests may do: control playback, add songs.
-    Control { on: bool, queue: bool },
+    Control {
+        on: bool,
+        queue: bool,
+    },
     /// The host's state; `Instant` is when (locally) playback was at `state.pos`.
     State(RoomState, Instant),
     Tick(Tick, Instant),
     /// For the host: a guest's request.
-    Req { from: String, name: String, cmd: Cmd },
+    Req {
+        from: String,
+        name: String,
+        cmd: Cmd,
+    },
     /// A request the server turned down (`denied`, `rate`), the room keeps going.
     Notice(String),
     /// The connection is gone for good: a reason to show.
@@ -149,13 +186,29 @@ pub struct Jam {
 
 impl Jam {
     /// Connect to room `code`: `create` starts it (we're the host), otherwise join.
-    pub fn start(backend: &crate::backend::Backend, code: String, create: bool, name: String) -> Jam {
+    pub fn start(
+        backend: &crate::backend::Backend,
+        code: String,
+        create: bool,
+        name: String,
+    ) -> Jam {
         let (out_tx, out_rx) = mpsc::unbounded_channel();
         let (ev_tx, ev_rx) = unbounded();
         let wake = backend.clone();
-        let task = Conn { code: code.clone(), create, name, events: ev_tx, wake: Arc::new(move || wake.wake()), offset: Arc::new(AtomicI64::new(0)) };
+        let task = Conn {
+            code: code.clone(),
+            create,
+            name,
+            events: ev_tx,
+            wake: Arc::new(move || wake.wake()),
+            offset: Arc::new(AtomicI64::new(0)),
+        };
         backend.spawn(task.run(out_rx));
-        Jam { code, out: out_tx, events: ev_rx }
+        Jam {
+            code,
+            out: out_tx,
+            events: ev_rx,
+        }
     }
 
     pub fn try_recv(&self) -> Option<Event> {
@@ -217,7 +270,10 @@ enum In {
         tick: Option<Stamped<Tick>>,
         now: i64,
     },
-    Members { host: String, members: Vec<Member> },
+    Members {
+        host: String,
+        members: Vec<Member>,
+    },
     Control {
         on: bool,
         #[serde(default = "yes")]
@@ -225,9 +281,19 @@ enum In {
     },
     State(Stamped<RoomState>),
     Tick(Stamped<Tick>),
-    Req { from: String, name: String, cmd: Cmd },
-    Pong { c: i64, s: i64 },
-    Error { code: String, msg: Option<String> },
+    Req {
+        from: String,
+        name: String,
+        cmd: Cmd,
+    },
+    Pong {
+        c: i64,
+        s: i64,
+    },
+    Error {
+        code: String,
+        msg: Option<String>,
+    },
     Ended,
 }
 
@@ -243,7 +309,9 @@ fn yes() -> bool {
 }
 
 fn now_ms() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
 }
 
 /// Why a connection ended.
@@ -298,8 +366,8 @@ impl Conn {
                     self.emit(Event::Closed(msg));
                     return;
                 }
-                End::Dropped(e) => {
-                    log::warn!("jam: connection dropped: {e}");
+                End::Dropped(_reason) => {
+                    log::warn!("jam: connection dropped");
                     // The room survives a few minutes without anyone in it; rejoin it.
                     self.create = false;
                     retries += 1;
@@ -321,7 +389,12 @@ impl Conn {
     async fn session(&mut self, out: &mut mpsc::UnboundedReceiver<Out>) -> End {
         let base = std::env::var("YTM_JAM_SERVER").unwrap_or_else(|_| SERVER.to_owned());
         let name: String = url_encode(&self.name);
-        let url = format!("{}/jam/{}?create={}&name={name}&v=1", base.trim_end_matches('/'), self.code, self.create as u8);
+        let url = format!(
+            "{}/jam/{}?create={}&name={name}&v=1",
+            base.trim_end_matches('/'),
+            self.code,
+            self.create as u8
+        );
         // Through the proxy setting, like everything else.
         let connect = async {
             let u = url::Url::parse(&url)?;
@@ -382,7 +455,7 @@ impl Conn {
                         continue;
                     }
                     let Ok(m) = serde_json::from_str::<In>(&text) else {
-                        log::warn!("jam: unreadable message {text}");
+                        log::warn!("jam: unreadable message");
                         continue;
                     };
                     match m {
@@ -445,7 +518,9 @@ impl Conn {
 fn url_encode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
             _ => format!("%{b:02X}"),
         })
         .collect()
@@ -468,10 +543,21 @@ mod tests {
 
     #[test]
     fn parses_server_messages() {
-        let m: In = serde_json::from_str(r#"{"t":"tick","vid":"x","pos":1200,"playing":true,"ts":5}"#).unwrap();
+        let m: In =
+            serde_json::from_str(r#"{"t":"tick","vid":"x","pos":1200,"playing":true,"ts":5}"#)
+                .unwrap();
         assert!(matches!(m, In::Tick(Stamped { ts: 5, .. })));
-        let m: In = serde_json::from_str(r#"{"t":"req","from":"a","name":"Sam","cmd":{"k":"seek","pos":3000}}"#).unwrap();
-        assert!(matches!(m, In::Req { cmd: Cmd::Seek { pos: 3000 }, .. }));
+        let m: In = serde_json::from_str(
+            r#"{"t":"req","from":"a","name":"Sam","cmd":{"k":"seek","pos":3000}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            m,
+            In::Req {
+                cmd: Cmd::Seek { pos: 3000 },
+                ..
+            }
+        ));
         let m: In = serde_json::from_str(r#"{"t":"welcome","you":"a","host":"a","control":false,"members":[{"id":"a","name":"Sam"}],"state":null,"tick":null,"now":1}"#).unwrap();
         assert!(matches!(m, In::Welcome { .. }));
     }

@@ -7,14 +7,20 @@ use std::sync::Arc;
 use crossbeam_channel::Sender;
 use souvlaki::MediaControlEvent;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::{BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS, DeleteObject};
+use windows::Win32::Graphics::Gdi::{
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
+    DeleteObject,
+};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::{
-    DefSubclassProc, ITaskbarList3, SetWindowSubclass, THB_FLAGS, THB_ICON, THB_TOOLTIP, THBF_ENABLED, THBN_CLICKED, THUMBBUTTON, TaskbarList,
+    DefSubclassProc, ITaskbarList3, SetWindowSubclass, THB_FLAGS, THB_ICON, THB_TOOLTIP,
+    THBF_ENABLED, THBN_CLICKED, THUMBBUTTON, TaskbarList,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    ChangeWindowMessageFilterEx, CreateIconIndirect, HICON, ICONINFO, IsWindowVisible, MSGFLT_ALLOW, KillTimer, RegisterWindowMessageW, SM_CXSMICON, SetTimer, WM_COMMAND, WM_SHOWWINDOW, WM_TIMER,
+    ChangeWindowMessageFilterEx, CreateIconIndirect, HICON, ICONINFO, IsWindowVisible, KillTimer,
+    MSGFLT_ALLOW, RegisterWindowMessageW, SM_CXSMICON, SetTimer, WM_COMMAND, WM_SHOWWINDOW,
+    WM_TIMER,
 };
 use windows::core::w;
 
@@ -77,8 +83,20 @@ impl ThumbBar {
             for m in [created, WM_COMMAND] {
                 let _ = ChangeWindowMessageFilterEx(hwnd, m, MSGFLT_ALLOW, None);
             }
-            let hook = Box::new(Hook { tx, wake, created, bar: &*cell });
-            if !SetWindowSubclass(hwnd, Some(subclass), 0x7974_6d62, Box::into_raw(hook) as usize).as_bool() {
+            let hook = Box::new(Hook {
+                tx,
+                wake,
+                created,
+                bar: &*cell,
+            });
+            if !SetWindowSubclass(
+                hwnd,
+                Some(subclass),
+                0x7974_6d62,
+                Box::into_raw(hook) as usize,
+            )
+            .as_bool()
+            {
                 log::warn!("taskbar buttons: couldn't subclass the window");
                 return None;
             }
@@ -87,8 +105,16 @@ impl ThumbBar {
     }
 
     fn buttons(&self) -> [THUMBBUTTON; 3] {
-        let (toggle, tip) = if self.playing { (self.pause, "Pause") } else { (self.play, "Play") };
-        [button(PREV, self.prev, "Previous"), button(TOGGLE, toggle, tip), button(NEXT, self.next, "Next")]
+        let (toggle, tip) = if self.playing {
+            (self.pause, "Pause")
+        } else {
+            (self.play, "Play")
+        };
+        [
+            button(PREV, self.prev, "Previous"),
+            button(TOGGLE, toggle, tip),
+            button(NEXT, self.next, "Next"),
+        ]
     }
 
     fn add(&self) {
@@ -104,7 +130,10 @@ impl ThumbBar {
     pub fn set_playing(&mut self, playing: bool) {
         if self.playing != playing {
             self.playing = playing;
-            let _ = unsafe { self.taskbar.ThumbBarUpdateButtons(self.hwnd, &self.buttons()) };
+            let _ = unsafe {
+                self.taskbar
+                    .ThumbBarUpdateButtons(self.hwnd, &self.buttons())
+            };
         }
     }
 }
@@ -114,10 +143,24 @@ fn button(id: u32, icon: HICON, tip: &str) -> THUMBBUTTON {
     for (d, s) in sz.iter_mut().zip(tip.encode_utf16()) {
         *d = s;
     }
-    THUMBBUTTON { dwMask: THB_ICON | THB_TOOLTIP | THB_FLAGS, iId: id, hIcon: icon, szTip: sz, dwFlags: THBF_ENABLED, ..Default::default() }
+    THUMBBUTTON {
+        dwMask: THB_ICON | THB_TOOLTIP | THB_FLAGS,
+        iId: id,
+        hIcon: icon,
+        szTip: sz,
+        dwFlags: THBF_ENABLED,
+        ..Default::default()
+    }
 }
 
-unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: usize, data: usize) -> LRESULT {
+unsafe extern "system" fn subclass(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    _id: usize,
+    data: usize,
+) -> LRESULT {
     let hook = unsafe { &*(data as *const Hook) };
     if msg == WM_COMMAND && (wp.0 >> 16) as u32 == THBN_CLICKED {
         let ev = match (wp.0 & 0xffff) as u32 {
@@ -165,8 +208,14 @@ fn shapes(g: Glyph) -> Vec<Vec<(f32, f32)>> {
     match g {
         Glyph::Play => vec![vec![(0.27, 0.16), (0.85, 0.5), (0.27, 0.84)]],
         Glyph::Pause => vec![rect(0.24, 0.18, 0.42, 0.82), rect(0.58, 0.18, 0.76, 0.82)],
-        Glyph::Prev => vec![rect(0.18, 0.2, 0.3, 0.8), vec![(0.82, 0.2), (0.82, 0.8), (0.32, 0.5)]],
-        Glyph::Next => vec![rect(0.7, 0.2, 0.82, 0.8), vec![(0.18, 0.2), (0.68, 0.5), (0.18, 0.8)]],
+        Glyph::Prev => vec![
+            rect(0.18, 0.2, 0.3, 0.8),
+            vec![(0.82, 0.2), (0.82, 0.8), (0.32, 0.5)],
+        ],
+        Glyph::Next => vec![
+            rect(0.7, 0.2, 0.82, 0.8),
+            vec![(0.18, 0.2), (0.68, 0.5), (0.18, 0.8)],
+        ],
     }
 }
 
@@ -232,7 +281,14 @@ fn icon(px: i32, g: Glyph) -> Option<HICON> {
             *d = (*a as u32) << 24 | 0x00ff_ffff;
         }
         let mask = CreateBitmap(px, px, 1, 1, None);
-        let icon = CreateIconIndirect(&ICONINFO { fIcon: true.into(), xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color }).ok();
+        let icon = CreateIconIndirect(&ICONINFO {
+            fIcon: true.into(),
+            xHotspot: 0,
+            yHotspot: 0,
+            hbmMask: mask,
+            hbmColor: color,
+        })
+        .ok();
         let _ = DeleteObject(color.into());
         let _ = DeleteObject(mask.into());
         icon

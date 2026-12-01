@@ -68,13 +68,26 @@ static REJECTED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::defau
 static RETRY_AFTER: LazyLock<Mutex<Option<Instant>>> = LazyLock::new(|| Mutex::new(None));
 
 fn now_secs() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
-async fn get(http: &reqwest::Client, url: &str, bearer: Option<&str>) -> anyhow::Result<(u16, String)> {
-    let mut r = http.get(url).timeout(Duration::from_secs(12)).header("User-Agent", UA);
+async fn get(
+    http: &reqwest::Client,
+    url: &str,
+    bearer: Option<&str>,
+) -> anyhow::Result<(u16, String)> {
+    let mut r = http
+        .get(url)
+        .timeout(Duration::from_secs(12))
+        .header("User-Agent", UA);
     if let Some(b) = bearer {
-        r = r.header("Authorization", format!("Bearer {b}")).header("Origin", "https://music.apple.com").header("Referer", "https://music.apple.com/");
+        r = r
+            .header("Authorization", format!("Bearer {b}"))
+            .header("Origin", "https://music.apple.com")
+            .header("Referer", "https://music.apple.com/");
     }
     let resp = r.send().await?;
     let code = resp.status().as_u16();
@@ -88,26 +101,40 @@ async fn get(http: &reqwest::Client, url: &str, bearer: Option<&str>) -> anyhow:
 /// load the web player, find the JS bundle it pulls in, take the token out of it.
 async fn token(http: &reqwest::Client) -> Option<String> {
     let now = now_secs();
-    if let Some(t) = TOKEN.lock().ok().and_then(|t| t.as_ref().map(|t| (t.jwt.clone(), t.expires))) {
+    if let Some(t) = TOKEN
+        .lock()
+        .ok()
+        .and_then(|t| t.as_ref().map(|t| (t.jwt.clone(), t.expires)))
+    {
         if now < t.1 - TOKEN_TTL_MARGIN {
             return Some(t.0);
         }
     }
-    if RETRY_AFTER.lock().ok().and_then(|r| *r).is_some_and(|at| Instant::now() < at) {
+    if RETRY_AFTER
+        .lock()
+        .ok()
+        .and_then(|r| *r)
+        .is_some_and(|at| Instant::now() < at)
+    {
         return None;
     }
 
     let mut found = None;
     if let Ok((_, html)) = get(http, WEB_PLAYER, None).await {
         for path in script_paths(&html) {
-            let Ok((_, js)) = get(http, &format!("https://music.apple.com{path}"), None).await else { continue };
+            let Ok((_, js)) = get(http, &format!("https://music.apple.com{path}"), None).await
+            else {
+                continue;
+            };
             let rejected = REJECTED.lock().map(|r| r.clone()).unwrap_or_default();
             let mut best: Option<(String, i64, bool)> = None;
             for jwt in jwt_candidates(&js) {
                 if rejected.contains(&jwt) {
                     continue;
                 }
-                let Some(exp) = jwt_expiry(&jwt) else { continue };
+                let Some(exp) = jwt_expiry(&jwt) else {
+                    continue;
+                };
                 if exp <= now {
                     continue;
                 }
@@ -124,7 +151,10 @@ async fn token(http: &reqwest::Client) -> Option<String> {
     }
     match found {
         Some(t) => {
-            log::debug!("apple: web player token good for {} min", (t.expires - now).max(0) / 60);
+            log::debug!(
+                "apple: web player token good for {} min",
+                (t.expires - now).max(0) / 60
+            );
             let jwt = t.jwt.clone();
             if let Ok(mut slot) = TOKEN.lock() {
                 *slot = Some(t);
@@ -149,7 +179,11 @@ fn script_paths(html: &str) -> Vec<String> {
         let tail = &rest[i..];
         if let Some(end) = tail.find(".js") {
             let path = &tail[..end + 3];
-            if path.chars().all(|c| !matches!(c, '"' | '\'' | '<' | '>' | ' ')) && !out.iter().any(|p| p == path) {
+            if path
+                .chars()
+                .all(|c| !matches!(c, '"' | '\'' | '<' | '>' | ' '))
+                && !out.iter().any(|p| p == path)
+            {
                 out.push(path.to_owned());
             }
             rest = &tail[end..];
@@ -167,7 +201,9 @@ fn jwt_candidates(js: &str) -> Vec<String> {
     while i + 2 < bytes.len() {
         if &bytes[i..i + 2] == b"ey" {
             let mut j = i;
-            while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || matches!(bytes[j], b'-' | b'_' | b'.')) {
+            while j < bytes.len()
+                && (bytes[j].is_ascii_alphanumeric() || matches!(bytes[j], b'-' | b'_' | b'.'))
+            {
                 j += 1;
             }
             let cand = &js[i..j];
@@ -183,7 +219,12 @@ fn jwt_candidates(js: &str) -> Vec<String> {
 }
 
 fn jwt_parts(jwt: &str) -> Option<(String, String)> {
-    let part = |s: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(s).ok().and_then(|b| String::from_utf8(b).ok());
+    let part = |s: &str| {
+        base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(s)
+            .ok()
+            .and_then(|b| String::from_utf8(b).ok())
+    };
     let mut it = jwt.split('.');
     Some((part(it.next()?)?, part(it.next()?)?))
 }
@@ -193,12 +234,17 @@ fn jwt_expiry(jwt: &str) -> Option<i64> {
     let i = payload.find("\"exp\"")?;
     let rest = &payload[i + 5..];
     let start = rest.find(|c: char| c.is_ascii_digit())?;
-    let digits: String = rest[start..].chars().take_while(char::is_ascii_digit).collect();
+    let digits: String = rest[start..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
     digits.parse().ok()
 }
 
 fn is_web_player_token(jwt: &str) -> bool {
-    jwt_parts(jwt).is_some_and(|(header, payload)| header.contains("WebPlayKid") || payload.contains("AMPWebPlay"))
+    jwt_parts(jwt).is_some_and(|(header, payload)| {
+        header.contains("WebPlayKid") || payload.contains("AMPWebPlay")
+    })
 }
 
 fn reject(jwt: &str) {
@@ -218,7 +264,13 @@ fn reject(jwt: &str) {
 async fn api(http: &reqwest::Client, path_and_query: &str) -> Option<Value> {
     for _ in 0..2 {
         let jwt = token(http).await?;
-        let (code, body) = get(http, &format!("{AMP}/{STOREFRONT}/{path_and_query}"), Some(&jwt)).await.ok()?;
+        let (code, body) = get(
+            http,
+            &format!("{AMP}/{STOREFRONT}/{path_and_query}"),
+            Some(&jwt),
+        )
+        .await
+        .ok()?;
         if code == 200 {
             return serde_json::from_str(&body).ok();
         }
@@ -236,7 +288,10 @@ async fn api(http: &reqwest::Client, path_and_query: &str) -> Option<Value> {
 // ------------------------------------------------------------- matching
 
 fn norm(s: &str) -> String {
-    s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
+    s.to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect()
 }
 
 fn artists_match(want: &str, got: &str) -> bool {
@@ -245,8 +300,26 @@ fn artists_match(want: &str, got: &str) -> bool {
     !parts.is_empty() && parts.iter().all(|p| g.contains(p.as_str()))
 }
 
-const EDITION_WORDS: [&str; 8] = ["deluxe", "expanded", "remastered", "remix", "version", "edit", "mix", "bonus"];
-const COMPILATION_MARKERS: [&str; 8] = ["playlist", "set list", "essentials", "dj mix", "mixed", "apple music", "today's hits", "session"];
+const EDITION_WORDS: [&str; 8] = [
+    "deluxe",
+    "expanded",
+    "remastered",
+    "remix",
+    "version",
+    "edit",
+    "mix",
+    "bonus",
+];
+const COMPILATION_MARKERS: [&str; 8] = [
+    "playlist",
+    "set list",
+    "essentials",
+    "dj mix",
+    "mixed",
+    "apple music",
+    "today's hits",
+    "session",
+];
 
 fn is_compilation(name: &str) -> bool {
     let lower = name.to_lowercase();
@@ -255,11 +328,23 @@ fn is_compilation(name: &str) -> bool {
 
 /// How well a catalog hit lines up with what's asked for, or `None` to reject
 /// it outright: the artist is a gate, the title and album decide the score.
-fn score(title: &str, artist: &str, album: Option<&str>, hit: &Value, album_is_self: bool) -> Option<i32> {
+fn score(
+    title: &str,
+    artist: &str,
+    album: Option<&str>,
+    hit: &Value,
+    album_is_self: bool,
+) -> Option<i32> {
     let a = hit.get("attributes")?;
     let name = a.get("name")?.as_str().unwrap_or_default();
     let hit_artist = a.get("artistName")?.as_str().unwrap_or_default();
-    let hit_album = if album_is_self { name } else { a.get("albumName").and_then(Value::as_str).unwrap_or_default() };
+    let hit_album = if album_is_self {
+        name
+    } else {
+        a.get("albumName")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    };
     if is_compilation(name) || is_compilation(hit_album) {
         return None;
     }
@@ -302,7 +387,13 @@ fn score(title: &str, artist: &str, album: Option<&str>, hit: &Value, album_is_s
     Some(s)
 }
 
-fn best<'a>(hits: &'a [Value], title: &str, artist: &str, album: Option<&str>, album_is_self: bool) -> Option<(i32, &'a Value)> {
+fn best<'a>(
+    hits: &'a [Value],
+    title: &str,
+    artist: &str,
+    album: Option<&str>,
+    album_is_self: bool,
+) -> Option<(i32, &'a Value)> {
     hits.iter()
         .filter_map(|h| score(title, artist, album, h, album_is_self).map(|s| (s, h)))
         .max_by_key(|(s, _)| *s)
@@ -318,7 +409,9 @@ fn motion_urls(video: &Value) -> Motion {
             .filter(|u| !u.is_empty())
             .map(str::to_owned)
     };
-    let square = link("motionDetailSquare").or_else(|| link("motionSquareVideo1x1")).or_else(|| link("motionDetailRaw"));
+    let square = link("motionDetailSquare")
+        .or_else(|| link("motionSquareVideo1x1"))
+        .or_else(|| link("motionDetailRaw"));
     let wide = link("motionDetailTall").or_else(|| link("motionTallVideo3x4"));
     Motion { square, wide }
 }
@@ -338,14 +431,24 @@ fn album_id(hit: &Value) -> Option<String> {
     }
     let url = hit.get("attributes")?.get("url")?.as_str()?;
     let tail = url.split("/album/").nth(1)?.split('?').next()?;
-    tail.rsplit('/').next().filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())).map(str::to_owned)
+    tail.rsplit('/')
+        .next()
+        .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()))
+        .map(str::to_owned)
 }
 
 // -------------------------------------------------------------- lookups
 
 /// Motion artwork for a song: the sleeve clip of the album it's on.
-pub async fn song_motion(http: &reqwest::Client, title: &str, artist: &str, album: Option<&str>) -> Option<Motion> {
-    let term = match album.filter(|a| !a.is_empty() && !title.to_lowercase().contains(&a.to_lowercase())) {
+pub async fn song_motion(
+    http: &reqwest::Client,
+    title: &str,
+    artist: &str,
+    album: Option<&str>,
+) -> Option<Motion> {
+    let term = match album
+        .filter(|a| !a.is_empty() && !title.to_lowercase().contains(&a.to_lowercase()))
+    {
         Some(a) => format!("{artist} {title} {a}"),
         None => format!("{artist} {title}"),
     };
@@ -367,12 +470,21 @@ pub async fn song_motion(http: &reqwest::Client, title: &str, artist: &str, albu
 
 /// Motion artwork for a release, by its own name.
 pub async fn album_motion(http: &reqwest::Client, album: &str, artist: &str) -> Option<Motion> {
-    let term = if album.to_lowercase().contains(&artist.to_lowercase()) { album.to_owned() } else { format!("{artist} {album}") };
-    let q = format!("search?term={}&types=albums&limit=10&extend=editorialVideo", url_escape(&term));
+    let term = if album.to_lowercase().contains(&artist.to_lowercase()) {
+        album.to_owned()
+    } else {
+        format!("{artist} {album}")
+    };
+    let q = format!(
+        "search?term={}&types=albums&limit=10&extend=editorialVideo",
+        url_escape(&term)
+    );
     let v = api(http, &q).await?;
     let hits = v.pointer("/results/albums/data")?.as_array()?;
     let (_, hit) = best(hits, album, artist, Some(album), true)?;
-    hit.pointer("/attributes/editorialVideo").map(motion_urls).filter(|m| m.square.is_some())
+    hit.pointer("/attributes/editorialVideo")
+        .map(motion_urls)
+        .filter(|m| m.square.is_some())
 }
 
 async fn album_by_id(http: &reqwest::Client, id: &str) -> Option<Motion> {
@@ -382,7 +494,10 @@ async fn album_by_id(http: &reqwest::Client, id: &str) -> Option<Motion> {
     if is_compilation(name) {
         return None;
     }
-    album.pointer("/attributes/editorialVideo").map(motion_urls).filter(|m| m.square.is_some())
+    album
+        .pointer("/attributes/editorialVideo")
+        .map(motion_urls)
+        .filter(|m| m.square.is_some())
 }
 
 /// Apple's artist page: their display name and the hero motion clips.
@@ -395,7 +510,10 @@ pub async fn artist(http: &reqwest::Client, name: &str) -> Option<Artwork> {
     let url = format!("https://music.apple.com/{STOREFRONT}/artist/-/{id}");
     let (code, html) = get(http, &url, None).await.ok()?;
     if code != 200 {
-        return Some(Artwork { name: page_name, ..Default::default() });
+        return Some(Artwork {
+            name: page_name,
+            ..Default::default()
+        });
     }
     let shown = page_title(&html).unwrap_or(page_name);
     let logo = artist_logo(&html);
@@ -435,7 +553,10 @@ fn artist_logo(html: &str) -> Option<LogoSrc> {
     // The block is a flat dictionary; a generous window keeps us inside it.
     let block = &html[at..(at + 1400).min(html.len())];
     let template = url_after_key(block, "{", "url")?.replace("\\/", "/");
-    let (w, h) = (number_after(block, "\"width\"")?, number_after(block, "\"height\"")?);
+    let (w, h) = (
+        number_after(block, "\"width\"")?,
+        number_after(block, "\"height\"")?,
+    );
     // Only a real template can be resized; a plain URL is taken as-is.
     (w > 0 && h > 0 && template.contains("{w}")).then(|| LogoSrc { template, w, h })
 }
@@ -444,7 +565,9 @@ fn artist_logo(html: &str) -> Option<LogoSrc> {
 fn number_after(s: &str, key: &str) -> Option<u32> {
     let i = s.find(key)? + key.len();
     let tail = s[i..].trim_start_matches(|c: char| c == ':' || c.is_whitespace());
-    let end = tail.find(|c: char| !c.is_ascii_digit()).unwrap_or(tail.len());
+    let end = tail
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(tail.len());
     tail[..end].parse().ok()
 }
 
@@ -478,7 +601,9 @@ fn url_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(b as char)
+            }
             b' ' => out.push_str("%20"),
             _ => out.push_str(&format!("%{b:02X}")),
         }
@@ -501,7 +626,9 @@ pub async fn variant(http: &reqwest::Client, master: &str, max_width: u32) -> Op
         if !line.starts_with("#EXT-X-STREAM-INF:") || line.contains("hvc1") {
             continue;
         }
-        let Some(res) = line.split("RESOLUTION=").nth(1) else { continue };
+        let Some(res) = line.split("RESOLUTION=").nth(1) else {
+            continue;
+        };
         let w = res.split('x').next()?.trim().parse::<u32>().ok()?;
         let uri = lines.find(|l| !l.trim().is_empty() && !l.starts_with('#'))?;
         if w <= max_width && best.as_ref().is_none_or(|b| w > b.0) {
@@ -541,12 +668,25 @@ mod tests {
     fn the_first_of_two_profiles_with_one_name_is_the_artist() {
         // Apple lists a second "Charli xcx" (an impostor profile) after the real one,
         // and its page has no wordmark: picking the last equal hit loses the lettering.
-        let hit = |id: &str, name: &str| serde_json::json!({"id": id, "attributes": {"name": name}});
-        let hits = vec![hit("432942256", "Charli xcx"), hit("1845539402", "Charli xcx"), hit("9", "Charli XCX Tribute")];
-        assert_eq!(artist_hit(&hits, "Charli XCX").map(|(id, _)| id).as_deref(), Some("432942256"));
+        let hit =
+            |id: &str, name: &str| serde_json::json!({"id": id, "attributes": {"name": name}});
+        let hits = vec![
+            hit("432942256", "Charli xcx"),
+            hit("1845539402", "Charli xcx"),
+            hit("9", "Charli XCX Tribute"),
+        ];
+        assert_eq!(
+            artist_hit(&hits, "Charli XCX").map(|(id, _)| id).as_deref(),
+            Some("432942256")
+        );
         // An exact name still beats one that merely contains it.
         let hits = vec![hit("1", "Taylor Swift Tribute"), hit("2", "Taylor Swift")];
-        assert_eq!(artist_hit(&hits, "Taylor Swift").map(|(id, _)| id).as_deref(), Some("2"));
+        assert_eq!(
+            artist_hit(&hits, "Taylor Swift")
+                .map(|(id, _)| id)
+                .as_deref(),
+            Some("2")
+        );
         assert!(artist_hit(&[hit("3", "Someone Else")], "Charli XCX").is_none());
     }
 
@@ -557,7 +697,11 @@ mod tests {
         let http = reqwest::Client::builder().build().unwrap();
         for name in ["Charli XCX", "Taylor Swift", "Lady Gaga", "Kendrick Lamar"] {
             match artist(&http, name).await {
-                Some(a) => println!("{name}: name={:?} logo={:?}", a.name, a.logo.as_ref().map(|l| (l.w, l.h, l.at_height(144)))),
+                Some(a) => println!(
+                    "{name}: name={:?} logo={:?}",
+                    a.name,
+                    a.logo.as_ref().map(|l| (l.w, l.h, l.at_height(144)))
+                ),
                 None => println!("{name}: no answer at all"),
             }
         }
@@ -566,10 +710,15 @@ mod tests {
     #[test]
     fn scripts_and_tokens_are_found_without_a_regex() {
         let html = r#"<script src="/assets/index~abc123.js"></script><script src="/assets/index-legacy~de.js"></script>"#;
-        assert_eq!(script_paths(html), vec!["/assets/index~abc123.js", "/assets/index-legacy~de.js"]);
+        assert_eq!(
+            script_paths(html),
+            vec!["/assets/index~abc123.js", "/assets/index-legacy~de.js"]
+        );
         // Two base64url parts around a payload that names the web player.
-        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(r#"{"iss":"AMPWebPlay","exp":1900000000}"#);
-        let header = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(r#"{"kid":"WebPlayKid"}"#);
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(r#"{"iss":"AMPWebPlay","exp":1900000000}"#);
+        let header =
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(r#"{"kid":"WebPlayKid"}"#);
         let sig = "A".repeat(43);
         let js = format!("var t=\"{header}.{payload}.{sig}\";var u=\"ey.short\";");
         let found = jwt_candidates(&js);
@@ -580,15 +729,53 @@ mod tests {
 
     #[test]
     fn scoring_rejects_the_wrong_artist_and_ranks_the_right_release() {
-        let hit = |name: &str, artist: &str, album: &str| {
-            serde_json::json!({"attributes": {"name": name, "artistName": artist, "albumName": album}})
-        };
-        assert!(score("Birds of a Feather", "Billie Eilish", Some("HIT ME HARD AND SOFT"), &hit("Birds of a Feather", "Billie Eilish", "HIT ME HARD AND SOFT"), false).is_some_and(|s| s >= MIN_SCORE));
-        assert!(best(&[hit("Birds of a Feather", "Someone Else", "X")], "Birds of a Feather", "Billie Eilish", None, false).is_none());
+        let hit = |name: &str, artist: &str, album: &str| serde_json::json!({"attributes": {"name": name, "artistName": artist, "albumName": album}});
+        assert!(
+            score(
+                "Birds of a Feather",
+                "Billie Eilish",
+                Some("HIT ME HARD AND SOFT"),
+                &hit(
+                    "Birds of a Feather",
+                    "Billie Eilish",
+                    "HIT ME HARD AND SOFT"
+                ),
+                false
+            )
+            .is_some_and(|s| s >= MIN_SCORE)
+        );
+        assert!(
+            best(
+                &[hit("Birds of a Feather", "Someone Else", "X")],
+                "Birds of a Feather",
+                "Billie Eilish",
+                None,
+                false
+            )
+            .is_none()
+        );
         // Same artist, another song: kept out.
-        assert!(best(&[hit("Lunch", "Billie Eilish", "HIT ME HARD AND SOFT")], "Birds of a Feather", "Billie Eilish", None, false).is_none());
+        assert!(
+            best(
+                &[hit("Lunch", "Billie Eilish", "HIT ME HARD AND SOFT")],
+                "Birds of a Feather",
+                "Billie Eilish",
+                None,
+                false
+            )
+            .is_none()
+        );
         // A playlist dressed up as an album is never it.
-        assert!(best(&[hit("Apple Music Essentials", "Billie Eilish", "")], "HIT ME HARD AND SOFT", "Billie Eilish", None, true).is_none());
+        assert!(
+            best(
+                &[hit("Apple Music Essentials", "Billie Eilish", "")],
+                "HIT ME HARD AND SOFT",
+                "Billie Eilish",
+                None,
+                true
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -603,7 +790,10 @@ mod tests {
         let logo = artist_logo(html).unwrap();
         assert_eq!((logo.w, logo.h), (2880, 655));
         let url = logo.at_height(1310);
-        assert_eq!(url, "https://is1-ssl.mzstatic.com/image/thumb/Features/v4/ae/d9/28/aed9.png/5760x1310bb.png");
+        assert_eq!(
+            url,
+            "https://is1-ssl.mzstatic.com/image/thumb/Features/v4/ae/d9/28/aed9.png/5760x1310bb.png"
+        );
         assert!(artist_logo("{\"artistLogo\":null}").is_none());
         // A null logo must not borrow the next image on the page.
         let none = r#"{"artistLogo":null}"#.to_owned()
@@ -614,7 +804,10 @@ mod tests {
     #[test]
     fn a_media_playlist_resolves_its_one_file() {
         let media = "https://mvod.itunes.apple.com/a/b/c/clip.m3u8";
-        assert_eq!(resolve(media, "clip-.mp4"), "https://mvod.itunes.apple.com/a/b/c/clip-.mp4");
+        assert_eq!(
+            resolve(media, "clip-.mp4"),
+            "https://mvod.itunes.apple.com/a/b/c/clip-.mp4"
+        );
         assert_eq!(resolve(media, "https://x/y.m3u8"), "https://x/y.m3u8");
     }
 }

@@ -2,32 +2,33 @@
 
 mod appicon;
 mod apple;
-mod artist_signature;
-mod fullscreen;
-mod proxy;
-mod renderer;
 mod art;
+mod artist_signature;
 mod audio;
-mod bitperfect;
+mod audio_fetch;
 mod backend;
 mod bidi;
+mod dash;
 mod deeplink;
 mod discord;
-mod dash;
 mod downloads;
+mod fullscreen;
 mod hires;
 mod images;
-mod jam;
 mod innertube;
+mod jam;
 mod jsc;
 mod lastfm;
 mod login;
 mod lyrics;
+mod manifest_audio;
 mod media;
 mod model;
 mod motion;
 mod opus;
 mod preset;
+mod proxy;
+mod renderer;
 mod shader;
 mod sponsorblock;
 mod stream;
@@ -38,10 +39,10 @@ mod tray;
 mod turnstile;
 mod ui;
 mod update;
+mod vault;
 mod webmusic;
 mod ytdlp;
 mod ytm;
-mod vault;
 mod ytmapi;
 
 use std::sync::{Arc, OnceLock};
@@ -56,17 +57,18 @@ fn main() -> eframe::Result {
     // Child-process modes for the webview windows (see login.rs / turnstile.rs).
     let mut args = std::env::args_os().skip(1);
     if let (Some(flag), Some(dir)) = (args.next(), args.next()) {
-        // The parent hands its proxy setting down through the environment.
-        proxy::init(std::path::Path::new(""));
         if flag == login::FLAG {
+            proxy::init_child();
             login::child_main(login::Site::Google, dir.into());
             return Ok(());
         }
         if flag == login::SPOTIFY_FLAG {
+            proxy::init_child();
             login::child_main(login::Site::Spotify, dir.into());
             return Ok(());
         }
         if flag == turnstile::FLAG {
+            proxy::init_child();
             turnstile::child_main(dir.into());
             return Ok(());
         }
@@ -83,7 +85,7 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     init_logging();
-    update::clean_portable();
+    // Upstream update cleanup disabled for the personal beta.
     stream::init_dev_hooks();
     proxy::init(&data_dir());
 
@@ -91,15 +93,26 @@ fn main() -> eframe::Result {
     // taskbar, so automated test runs don't pop up over whatever the user is doing.
     let background = std::env::var_os("YTM_BACKGROUND").is_some();
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("BitChord")
+        .with_title(concat!(
+            "BitChord PC CommandZtain v",
+            env!("CARGO_PKG_VERSION")
+        ))
         .with_app_id("bitchord")
         .with_inner_size(DEFAULT_SIZE)
         .with_min_inner_size(MIN_SIZE)
         // Windows: the app draws its own title bar (see `ui::titlebar`).
         .with_decorations(!ui::custom_titlebar())
-        .with_icon(appicon::get(appicon::load(&data_dir())).icon_data().expect("bundled icons are valid PNGs"));
+        .with_icon(
+            appicon::get(appicon::load(&data_dir()))
+                .icon_data()
+                .expect("bundled icons are valid PNGs"),
+        );
     if background {
-        viewport = viewport.with_position([-4000.0, 0.0]).with_inner_size([1920.0, 1057.0]).with_active(false).with_taskbar(false);
+        viewport = viewport
+            .with_position([-4000.0, 0.0])
+            .with_inner_size([1920.0, 1057.0])
+            .with_active(false)
+            .with_taskbar(false);
     }
     let renderer = renderer::init(&data_dir());
     let options = eframe::NativeOptions {
@@ -117,13 +130,16 @@ fn main() -> eframe::Result {
         depth_buffer: 0,
         stencil_buffer: 0,
         // Dev hook: YTM_FPS paces frames itself (see `dev_pace`), so vsync is off.
-        glow_options: eframe::egui_glow::GlowConfiguration { vsync: std::env::var_os("YTM_FPS").is_none(), ..Default::default() },
+        glow_options: eframe::egui_glow::GlowConfiguration {
+            vsync: std::env::var_os("YTM_FPS").is_none(),
+            ..Default::default()
+        },
         wgpu_options: renderer::wgpu_options(),
         ..Default::default()
     };
 
     let run = eframe::run_native(
-        "BitChord",
+        "BitChord CommandZtain",
         options,
         Box::new(|cc| {
             let ctx = cc.egui_ctx.clone();
@@ -144,7 +160,7 @@ fn main() -> eframe::Result {
             // Keep `ytm-rs:` links pointing at this copy; dev builds leave it alone
             // (even with YTM_UPDATE_FORCE).
             if update::installed() && !cfg!(debug_assertions) {
-                deeplink::register_protocol();
+                // Personal beta does not replace upstream protocol registration.
             }
 
             let volume = cc
@@ -156,11 +172,22 @@ fn main() -> eframe::Result {
             // existed was linear: move it to where it sounds the same.
             let log_setting = cc.storage.and_then(|s| s.get_string("log_volume"));
             let log_volume = log_setting.as_deref().is_none_or(|v| v == "1");
-            let volume = if log_setting.is_none() { volume.cbrt() } else { volume };
+            let volume = if log_setting.is_none() {
+                volume.cbrt()
+            } else {
+                volume
+            };
             // Dev hook: YTM_MUTE starts silent and never persists the volume.
-            let volume = if std::env::var_os("YTM_MUTE").is_some() { 0.0 } else { volume };
+            let volume = if std::env::var_os("YTM_MUTE").is_some() {
+                0.0
+            } else {
+                volume
+            };
 
-            let device = cc.storage.and_then(|s| s.get_string("output_device")).filter(|d| !d.is_empty());
+            let device = cc
+                .storage
+                .and_then(|s| s.get_string("output_device"))
+                .filter(|d| !d.is_empty());
 
             let (audio_tx, audio_rx) = unbounded();
             let audio = audio::spawn(volume, log_volume, device, audio_tx, wake);
@@ -187,18 +214,31 @@ fn main() -> eframe::Result {
             if let Some(gl) = &cc.gl {
                 use eframe::glow::HasContext;
                 // SAFETY: plain string queries on the current context.
-                let (renderer, version) = unsafe { (gl.get_parameter_string(eframe::glow::RENDERER), gl.get_parameter_string(eframe::glow::VERSION)) };
+                let (renderer, version) = unsafe {
+                    (
+                        gl.get_parameter_string(eframe::glow::RENDERER),
+                        gl.get_parameter_string(eframe::glow::VERSION),
+                    )
+                };
                 log::info!("gl: {renderer} ({version})");
             }
             if let Some(rs) = &cc.wgpu_render_state {
                 let info = rs.adapter.get_info();
-                log::info!("wgpu: {} ({:?}, driver {} {})", info.name, info.backend, info.driver, info.driver_info);
+                log::info!(
+                    "wgpu: {} ({:?}, driver {} {})",
+                    info.name,
+                    info.backend,
+                    info.driver,
+                    info.driver_info
+                );
             }
             // The animated background needs the GPU context; without it the UI falls back
             // to a flat gradient.
             let shader = std::env::var_os("YTM_NO_SHADER").is_none();
             let bg = match (&cc.gl, &cc.wgpu_render_state) {
-                (Some(gl), _) if shader => shader::Background::new(gl).map_err(|e| log::warn!("background shader unavailable: {e:#}")).ok(),
+                (Some(gl), _) if shader => shader::Background::new(gl)
+                    .map_err(|e| log::warn!("background shader unavailable: {e:#}"))
+                    .ok(),
                 (_, Some(rs)) if shader => Some(shader::Background::new_wgpu(rs)),
                 _ => None,
             };
@@ -206,17 +246,26 @@ fn main() -> eframe::Result {
             Ok(Box::new(ui::App::new(
                 backend,
                 audio,
-                ui::Channels { resp_rx, audio_rx, media_rx },
+                ui::Channels {
+                    resp_rx,
+                    audio_rx,
+                    media_rx,
+                },
                 media,
                 bg,
                 cc.storage,
+                hwnd(cc).map(|h| h as isize),
+                cc.egui_ctx.clone(),
             )))
         }),
     );
     // A wgpu window that won't open would fail the same way at every launch: go back
     // to OpenGL for the next one.
     if run.is_err() && renderer == renderer::Renderer::Wgpu {
-        log::error!("renderer: {} failed to start; switching back to OpenGL", renderer::api_name());
+        log::error!(
+            "renderer: {} failed to start; switching back to OpenGL",
+            renderer::api_name()
+        );
         let _ = renderer::save(&data_dir(), renderer::Renderer::OpenGl);
     }
     run
@@ -241,7 +290,9 @@ fn hwnd(_: &eframe::CreationContext) -> Option<*mut std::ffi::c_void> {
 fn init_logging() {
     let mut builder = env_logger::Builder::from_env(
         // A test build can be made more talkative: YTM_DEFAULT_LOG=warn,bitchord=debug cargo build.
-        env_logger::Env::default().default_filter_or(option_env!("YTM_DEFAULT_LOG").unwrap_or("warn,bitchord=info")),
+        env_logger::Env::default().default_filter_or(
+            option_env!("YTM_DEFAULT_LOG").unwrap_or("warn,bitchord_commandztain=info"),
+        ),
     );
     // Dev hook: YTM_LOG=<path> logs there (test runs beside a running copy).
     if let Some(path) = std::env::var_os("YTM_LOG") {
@@ -258,6 +309,19 @@ fn init_logging() {
         }
     }
     builder.init();
+    // Release Windows builds have no console: persist the location and backtrace.
+    // Do not log the panic payload: third-party errors can contain signed URLs.
+    std::panic::set_hook(Box::new(|info| {
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown location".into());
+        log::error!(
+            "panic at {location}; payload omitted for privacy\n{}",
+            std::backtrace::Backtrace::force_capture()
+        );
+        log::logger().flush();
+    }));
 }
 
 /// Settings, caches and the sign-in: `data` beside the portable build's exe, else the
@@ -267,7 +331,10 @@ fn data_dir() -> std::path::PathBuf {
         return d.into();
     }
     if let Some(dir) = update::portable_dir() {
-        return dir.join("data");
+        return dir.join("commandztain-data");
     }
-    directories::ProjectDirs::from("", "", "ytm-rs").expect("no home directory").data_dir().to_path_buf()
+    directories::ProjectDirs::from("", "", "bitchord-commandztain")
+        .expect("no home directory")
+        .data_dir()
+        .to_path_buf()
 }

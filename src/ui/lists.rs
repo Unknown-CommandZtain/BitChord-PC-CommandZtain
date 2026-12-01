@@ -89,12 +89,34 @@ pub struct Lists {
 }
 
 impl Lists {
+    pub(super) fn restore_liked_snapshot(&mut self, c: Collection) {
+        if c.id != LIKED_MUSIC || self.get(LIKED_MUSIC).is_some() || self.loading(LIKED_MUSIC) {
+            return;
+        }
+
+        self.opened.insert(
+            0,
+            Opened {
+                c,
+                load: 0,
+                at: Instant::now(),
+            },
+        );
+    }
+
+    pub(super) fn replay_tracks(&self) -> impl Iterator<Item = &Track> + '_ {
+        self.opened.iter().flat_map(|opened| opened.c.tracks.iter())
+    }
+
     pub fn get(&self, id: &str) -> Option<&Opened> {
         self.opened.iter().find(|o| o.c.id == id)
     }
 
     pub fn collection_mut(&mut self, id: &str) -> Option<&mut Collection> {
-        self.opened.iter_mut().find(|o| o.c.id == id).map(|o| &mut o.c)
+        self.opened
+            .iter_mut()
+            .find(|o| o.c.id == id)
+            .map(|o| &mut o.c)
     }
 
     /// A load of it is under way.
@@ -104,7 +126,9 @@ impl Lists {
 
     /// More of the kept copy is still coming in, page by page.
     pub fn receiving(&self, id: &str) -> bool {
-        self.running.get(id).is_some_and(|l| self.get(id).is_some_and(|o| o.load == l.load))
+        self.running
+            .get(id)
+            .is_some_and(|l| self.get(id).is_some_and(|o| o.load == l.load))
     }
 
     /// Opening its page: it's the most recent.
@@ -125,9 +149,24 @@ impl Lists {
         }
         self.loads += 1;
         let load = self.loads;
-        log::debug!("list {id}: load {load} (kept copy: {}, changed: {changed})", self.get(id).is_some());
-        self.running.insert(id.to_owned(), ListLoad { load, album, stale: false });
-        Some(Start { id: id.to_owned(), load, album, stream: !album && self.get(id).is_none() })
+        log::debug!(
+            "list {id}: load {load} (kept copy: {}, changed: {changed})",
+            self.get(id).is_some()
+        );
+        self.running.insert(
+            id.to_owned(),
+            ListLoad {
+                load,
+                album,
+                stale: false,
+            },
+        );
+        Some(Start {
+            id: id.to_owned(),
+            load,
+            album,
+            stream: !album && self.get(id).is_none(),
+        })
     }
 
     /// Opening an album or playlist page: loaded unless a copy from the last few minutes is kept.
@@ -144,14 +183,23 @@ impl Lists {
     /// An album or playlist (or a playlist's first page) came in; `keep`: the lists not to
     /// drop for room (the page on screen, what's playing). Only the load under way counts:
     /// one from before a sign-in change or a deletion is dropped (`None`).
-    pub fn arrived(&mut self, load: u64, mut c: Collection, more: bool, keep: &[&str]) -> Option<Arrival> {
+    pub fn arrived(
+        &mut self,
+        load: u64,
+        mut c: Collection,
+        more: bool,
+        keep: &[&str],
+    ) -> Option<Arrival> {
         if self.running.get(&c.id).is_none_or(|l| l.load != load) {
             return None;
         }
         let sent = c.tracks.len();
         self.edits.correct_collection(&mut c);
         let id = c.id.clone();
-        log::debug!("list {id}: load {load} in, {sent} songs sent, {} after local edits, more={more}", c.tracks.len());
+        log::debug!(
+            "list {id}: load {load} in, {sent} songs sent, {} after local edits, more={more}",
+            c.tracks.len()
+        );
         let at = Instant::now();
         match self.opened.iter_mut().find(|o| o.c.id == id) {
             Some(o) => *o = Opened { c, load, at },
@@ -166,27 +214,53 @@ impl Lists {
 
     /// A playlist's next page: onto the kept copy when it's from that load. An empty last
     /// one also ends a load that failed. `None` when it isn't from the load under way.
-    pub fn page(&mut self, id: &str, load: u64, tracks: Vec<Track>, set_ids: Vec<Option<String>>, more: bool, keep: &[&str]) -> Option<Page> {
+    pub fn page(
+        &mut self,
+        id: &str,
+        load: u64,
+        tracks: Vec<Track>,
+        set_ids: Vec<Option<String>>,
+        more: bool,
+        keep: &[&str],
+    ) -> Option<Page> {
         if self.running.get(id).is_none_or(|l| l.load != load) {
             return None;
         }
         self.edits.prune();
         let sent = tracks.len();
         let edits = &self.edits;
-        let (mut tracks, mut set_ids): (Vec<Track>, Vec<Option<String>>) = tracks.into_iter().zip(set_ids).filter(|(t, set)| edits.keeps(id, t, set.as_deref())).unzip();
-        let kept = match self.opened.iter_mut().find(|o| o.c.id == id && o.load == load) {
+        let (mut tracks, mut set_ids): (Vec<Track>, Vec<Option<String>>) = tracks
+            .into_iter()
+            .zip(set_ids)
+            .filter(|(t, set)| edits.keeps(id, t, set.as_deref()))
+            .unzip();
+        let kept = match self
+            .opened
+            .iter_mut()
+            .find(|o| o.c.id == id && o.load == load)
+        {
             Some(o) => {
                 // Liked Music has each song once; one liked here meanwhile is at its top already.
                 if id == LIKED_MUSIC {
-                    (tracks, set_ids) = tracks.into_iter().zip(set_ids).filter(|(t, _)| !o.c.tracks.iter().any(|x| x.id == t.id)).unzip();
+                    (tracks, set_ids) = tracks
+                        .into_iter()
+                        .zip(set_ids)
+                        .filter(|(t, _)| !o.c.tracks.iter().any(|x| x.id == t.id))
+                        .unzip();
                 }
                 o.c.tracks.extend(tracks.iter().cloned());
                 o.c.set_ids.extend(set_ids);
-                log::debug!("list {id}: load {load} page, {sent} sent, {} added, {} total, more={more}", tracks.len(), o.c.tracks.len());
+                log::debug!(
+                    "list {id}: load {load} page, {sent} sent, {} added, {} total, more={more}",
+                    tracks.len(),
+                    o.c.tracks.len()
+                );
                 true
             }
             None => {
-                log::debug!("list {id}: load {load} page of {sent} for no kept copy (replaced when complete)");
+                log::debug!(
+                    "list {id}: load {load} page of {sent} for no kept copy (replaced when complete)"
+                );
                 false
             }
         };
@@ -224,7 +298,9 @@ impl Lists {
         for t in tracks {
             self.edits.like(&t.id, like, Some(t.clone()));
         }
-        let Some(c) = self.collection_mut(LIKED_MUSIC) else { return };
+        let Some(c) = self.collection_mut(LIKED_MUSIC) else {
+            return;
+        };
         for t in tracks.iter().rev() {
             match (like, c.tracks.iter().position(|x| x.id == t.id)) {
                 (true, None) => {
@@ -279,7 +355,10 @@ struct EditAge {
 
 impl EditAge {
     fn new() -> Self {
-        Self { made: Instant::now(), confirmed: None }
+        Self {
+            made: Instant::now(),
+            confirmed: None,
+        }
     }
 
     fn live(&self, unanswered: Duration) -> bool {
@@ -292,7 +371,8 @@ impl EditAge {
 
 impl RecentEdits {
     fn like(&mut self, id: &str, like: bool, track: Option<Track>) {
-        self.likes.insert(id.to_owned(), (like, track, EditAge::new()));
+        self.likes
+            .insert(id.to_owned(), (like, track, EditAge::new()));
     }
 
     pub fn confirm_likes(&mut self, done: &[String], refused: &[String]) {
@@ -307,7 +387,10 @@ impl RecentEdits {
     }
 
     pub fn remove(&mut self, playlist: &str, set_ids: impl IntoIterator<Item = String>) {
-        let (set, age) = self.removals.entry(playlist.to_owned()).or_insert_with(|| (HashSet::new(), EditAge::new()));
+        let (set, age) = self
+            .removals
+            .entry(playlist.to_owned())
+            .or_insert_with(|| (HashSet::new(), EditAge::new()));
         set.extend(set_ids);
         *age = EditAge::new();
     }
@@ -319,15 +402,19 @@ impl RecentEdits {
     }
 
     fn prune(&mut self) {
-        self.likes.retain(|_, (_, _, age)| age.live(LIKE_UNANSWERED));
-        self.removals.retain(|_, (_, age)| age.live(REMOVAL_UNANSWERED));
+        self.likes
+            .retain(|_, (_, _, age)| age.live(LIKE_UNANSWERED));
+        self.removals
+            .retain(|_, (_, age)| age.live(REMOVAL_UNANSWERED));
     }
 
     /// Whether a song row YouTube Music sent still stands: not taken out of that
     /// playlist, nor unliked when it's Liked Music.
     fn keeps(&self, list: &str, t: &Track, set_id: Option<&str>) -> bool {
-        let unliked = list == LIKED_MUSIC && self.likes.get(&t.id).is_some_and(|(like, _, _)| !*like);
-        let taken = set_id.is_some_and(|s| self.removals.get(list).is_some_and(|(r, _)| r.contains(s)));
+        let unliked =
+            list == LIKED_MUSIC && self.likes.get(&t.id).is_some_and(|(like, _, _)| !*like);
+        let taken =
+            set_id.is_some_and(|s| self.removals.get(list).is_some_and(|(r, _)| r.contains(s)));
         !unliked && !taken
     }
 
@@ -342,8 +429,18 @@ impl RecentEdits {
             self.removals.get(&c.id).map_or(0, |(r, _)| r.len()),
             c.id
         );
-        let keep: Vec<bool> = c.tracks.iter().enumerate().map(|(i, t)| self.keeps(&c.id, t, c.set_ids.get(i).and_then(Option::as_deref))).collect();
-        let dropped: Vec<usize> = keep.iter().enumerate().filter(|(_, k)| !**k).map(|(i, _)| i).collect();
+        let keep: Vec<bool> = c
+            .tracks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| self.keeps(&c.id, t, c.set_ids.get(i).and_then(Option::as_deref)))
+            .collect();
+        let dropped: Vec<usize> = keep
+            .iter()
+            .enumerate()
+            .filter(|(_, k)| !**k)
+            .map(|(i, _)| i)
+            .collect();
         c.remove_rows(&dropped);
         if c.id == LIKED_MUSIC {
             for (id, (like, track, _)) in &self.likes {
@@ -366,7 +463,17 @@ mod tests {
     use super::{Arrival, Collection, Done, LIKED_MUSIC, Lists, RecentEdits, Start, Track};
 
     fn track(id: &str) -> Track {
-        Track { id: id.into(), title: id.into(), artists: vec![], album: None, duration: None, thumbs: vec![], track_nr: None, plays: None, music_video: false }
+        Track {
+            id: id.into(),
+            title: id.into(),
+            artists: vec![],
+            album: None,
+            duration: None,
+            thumbs: vec![],
+            track_nr: None,
+            plays: None,
+            music_video: false,
+        }
     }
 
     fn collection(id: &str, songs: &[&str]) -> Collection {
@@ -387,34 +494,58 @@ mod tests {
     }
 
     fn songs(lists: &Lists, id: &str) -> Vec<String> {
-        lists.get(id).map(|o| o.c.tracks.iter().map(|t| t.id.clone()).collect()).unwrap_or_default()
+        lists
+            .get(id)
+            .map(|o| o.c.tracks.iter().map(|t| t.id.clone()).collect())
+            .unwrap_or_default()
     }
 
     /// A playlist loaded whole.
     fn load_whole(lists: &mut Lists, id: &str, songs: &[&str], keep: &[&str]) {
         let s = lists.load(id, false, false).unwrap();
-        assert_eq!(lists.arrived(s.load, collection(id, songs), false, keep), Some(Arrival::Done(Done::Kept)));
+        assert_eq!(
+            lists.arrived(s.load, collection(id, songs), false, keep),
+            Some(Arrival::Done(Done::Kept))
+        );
     }
 
     fn page_of(songs: &[&str]) -> (Vec<Track>, Vec<Option<String>>) {
-        (songs.iter().map(|s| track(s)).collect(), songs.iter().map(|s| Some(format!("set-{s}"))).collect())
+        (
+            songs.iter().map(|s| track(s)).collect(),
+            songs.iter().map(|s| Some(format!("set-{s}"))).collect(),
+        )
     }
 
     #[test]
     fn only_the_load_under_way_is_taken() {
         let mut lists = Lists::default();
         let s = lists.load("PL1", false, false).unwrap();
-        assert_eq!(s, Start { id: "PL1".into(), load: 1, album: false, stream: true });
+        assert_eq!(
+            s,
+            Start {
+                id: "PL1".into(),
+                load: 1,
+                album: false,
+                stream: true
+            }
+        );
         // One load at a time.
         assert_eq!(lists.load("PL1", false, false), None);
         // An answer from another load is dropped.
         assert_eq!(lists.arrived(7, collection("PL1", &["a"]), true, &[]), None);
         assert!(lists.get("PL1").is_none());
 
-        assert_eq!(lists.arrived(1, collection("PL1", &["a"]), true, &[]), Some(Arrival::More));
+        assert_eq!(
+            lists.arrived(1, collection("PL1", &["a"]), true, &[]),
+            Some(Arrival::More)
+        );
         assert!(lists.receiving("PL1"));
         let (t, set) = page_of(&["b"]);
-        assert!(lists.page("PL1", 7, t.clone(), set.clone(), false, &[]).is_none());
+        assert!(
+            lists
+                .page("PL1", 7, t.clone(), set.clone(), false, &[])
+                .is_none()
+        );
         let page = lists.page("PL1", 1, t, set, false, &[]).unwrap();
         assert!(page.kept);
         assert_eq!(page.done, Some(Done::Kept));
@@ -430,18 +561,35 @@ mod tests {
         let mut lists = Lists::default();
         let s = lists.load("PL1", false, false).unwrap();
         assert_eq!(lists.load("PL1", false, true), None);
-        let again = lists.arrived(s.load, collection("PL1", &["a"]), false, &[]).unwrap();
+        let again = lists
+            .arrived(s.load, collection("PL1", &["a"]), false, &[])
+            .unwrap();
         // Kept now, so the next one comes whole.
-        assert_eq!(again, Arrival::Done(Done::Reload(Start { id: "PL1".into(), load: 2, album: false, stream: false })));
+        assert_eq!(
+            again,
+            Arrival::Done(Done::Reload(Start {
+                id: "PL1".into(),
+                load: 2,
+                album: false,
+                stream: false
+            }))
+        );
         assert!(lists.loading("PL1"));
 
         // A playlist streaming in that changes, and whose load then fails: what came is
         // kept, and it's loaded again.
         let s = lists.load("PL2", false, false).unwrap();
-        lists.arrived(s.load, collection("PL2", &["a"]), true, &[]).unwrap();
+        lists
+            .arrived(s.load, collection("PL2", &["a"]), true, &[])
+            .unwrap();
         assert_eq!(lists.load("PL2", false, true), None);
-        let page = lists.page("PL2", s.load, vec![], vec![], false, &[]).unwrap();
-        assert!(matches!(page.done, Some(Done::Reload(Start { stream: false, .. }))));
+        let page = lists
+            .page("PL2", s.load, vec![], vec![], false, &[])
+            .unwrap();
+        assert!(matches!(
+            page.done,
+            Some(Done::Reload(Start { stream: false, .. }))
+        ));
         assert_eq!(songs(&lists, "PL2"), ["a"]);
     }
 
@@ -450,22 +598,38 @@ mod tests {
         let mut lists = Lists::default();
         let s = lists.load("PL1", false, false).unwrap();
         // The backend ends a failed load with an empty last page.
-        let page = lists.page("PL1", s.load, vec![], vec![], false, &[]).unwrap();
+        let page = lists
+            .page("PL1", s.load, vec![], vec![], false, &[])
+            .unwrap();
         assert!(!page.kept);
         assert_eq!(page.done, Some(Done::NotKept));
         assert!(!lists.known("PL1"));
 
         // One that fails after its first page keeps that page.
         let s = lists.load("PL3", false, false).unwrap();
-        lists.arrived(s.load, collection("PL3", &["a"]), true, &[]).unwrap();
-        assert_eq!(lists.page("PL3", s.load, vec![], vec![], false, &[]).unwrap().done, Some(Done::Kept));
+        lists
+            .arrived(s.load, collection("PL3", &["a"]), true, &[])
+            .unwrap();
+        assert_eq!(
+            lists
+                .page("PL3", s.load, vec![], vec![], false, &[])
+                .unwrap()
+                .done,
+            Some(Done::Kept)
+        );
         assert_eq!(songs(&lists, "PL3"), ["a"]);
         assert!(!lists.receiving("PL3"));
 
         // A reload that fails keeps the copy there was.
         load_whole(&mut lists, "PL2", &["a"], &[]);
         let s = lists.load("PL2", false, false).unwrap();
-        assert_eq!(lists.page("PL2", s.load, vec![], vec![], false, &[]).unwrap().done, Some(Done::Kept));
+        assert_eq!(
+            lists
+                .page("PL2", s.load, vec![], vec![], false, &[])
+                .unwrap()
+                .done,
+            Some(Done::Kept)
+        );
         assert_eq!(songs(&lists, "PL2"), ["a"]);
     }
 
@@ -476,7 +640,10 @@ mod tests {
         // A kept playlist reloads whole, not page by page.
         let s = lists.load("PL1", false, false).unwrap();
         assert!(!s.stream);
-        assert_eq!(lists.arrived(s.load, collection("PL1", &["x", "a"]), false, &[]), Some(Arrival::Done(Done::Kept)));
+        assert_eq!(
+            lists.arrived(s.load, collection("PL1", &["x", "a"]), false, &[]),
+            Some(Arrival::Done(Done::Kept))
+        );
         assert_eq!(songs(&lists, "PL1"), ["x", "a"]);
 
         // Should a page of the new load come anyway, it doesn't go onto the old copy (it's
@@ -488,7 +655,9 @@ mod tests {
         assert_eq!(page.tracks.len(), 1);
         assert_eq!(songs(&lists, "PL1"), ["x", "a"]);
         assert!(!lists.receiving("PL1"));
-        lists.arrived(s.load, collection("PL1", &["y", "x", "a"]), false, &[]).unwrap();
+        lists
+            .arrived(s.load, collection("PL1", &["y", "x", "a"]), false, &[])
+            .unwrap();
         assert_eq!(songs(&lists, "PL1"), ["y", "x", "a"]);
     }
 
@@ -496,20 +665,30 @@ mod tests {
     fn pages_leave_out_edits_made_here() {
         let mut lists = Lists::default();
         let s = lists.load(LIKED_MUSIC, false, false).unwrap();
-        lists.arrived(s.load, collection(LIKED_MUSIC, &["a"]), true, &[]).unwrap();
+        lists
+            .arrived(s.load, collection(LIKED_MUSIC, &["a"]), true, &[])
+            .unwrap();
         // Liked here while it loads: at the top at once, and not twice when its page comes.
         lists.set_liked(&[track("z")], true);
         lists.set_liked(&[track("u")], false);
         assert_eq!(songs(&lists, LIKED_MUSIC), ["z", "a"]);
         let (t, set) = page_of(&["b", "z", "u"]);
         let page = lists.page(LIKED_MUSIC, s.load, t, set, false, &[]).unwrap();
-        assert_eq!(page.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["b"]);
+        assert_eq!(
+            page.tracks
+                .iter()
+                .map(|t| t.id.as_str())
+                .collect::<Vec<_>>(),
+            ["b"]
+        );
         assert_eq!(songs(&lists, LIKED_MUSIC), ["z", "a", "b"]);
 
         // An entry taken out of a playlist here stays out of a page still listing it.
         let s = lists.load("PL1", false, false).unwrap();
         lists.edits.remove("PL1", ["set-c".to_owned()]);
-        lists.arrived(s.load, collection("PL1", &["c", "d"]), true, &[]).unwrap();
+        lists
+            .arrived(s.load, collection("PL1", &["c", "d"]), true, &[])
+            .unwrap();
         let (t, set) = page_of(&["c", "e"]);
         lists.page("PL1", s.load, t, set, false, &[]).unwrap();
         assert_eq!(songs(&lists, "PL1"), ["d", "e"]);
@@ -521,15 +700,19 @@ mod tests {
         load_whole(&mut lists, LIKED_MUSIC, &["a"], &[]);
         load_whole(&mut lists, "PL0", &["a"], &[]);
         let loading = lists.load("PL1", false, false).unwrap();
-        lists.arrived(loading.load, collection("PL1", &["a"]), true, &[]).unwrap();
+        lists
+            .arrived(loading.load, collection("PL1", &["a"]), true, &[])
+            .unwrap();
         for i in 2..10 {
             load_whole(&mut lists, &format!("PL{i}"), &["a"], &["PL0"]);
         }
         // Kept: Liked Music, the page or song in use (PL0), the one still loading (PL1)
         // and the newest others, eight in all.
         let kept: Vec<&str> = lists.opened.iter().map(|o| o.c.id.as_str()).collect();
-        assert_eq!(kept, ["PL9", "PL8", "PL7", "PL6", "PL5", "PL1", "PL0", LIKED_MUSIC]);
-
+        assert_eq!(
+            kept,
+            ["PL9", "PL8", "PL7", "PL6", "PL5", "PL1", "PL0", LIKED_MUSIC]
+        );
     }
 
     #[test]
@@ -538,18 +721,26 @@ mod tests {
         load_whole(&mut lists, LIKED_MUSIC, &["a"], &[]);
         // Nine playlists streaming in at once: all held while they load, past the limit.
         let keep = ["PL9", "PL8"];
-        let starts: Vec<_> = (1..=9).map(|i| lists.load(&format!("PL{i}"), false, false).unwrap()).collect();
+        let starts: Vec<_> = (1..=9)
+            .map(|i| lists.load(&format!("PL{i}"), false, false).unwrap())
+            .collect();
         for s in &starts {
-            lists.arrived(s.load, collection(&s.id, &["a"]), true, &keep).unwrap();
+            lists
+                .arrived(s.load, collection(&s.id, &["a"]), true, &keep)
+                .unwrap();
         }
         assert_eq!(lists.opened.len(), 10);
         // The oldest ends: no longer held, it makes the room, even though it changed meanwhile.
         assert_eq!(lists.load("PL1", false, true), None);
-        let page = lists.page("PL1", starts[0].load, vec![], vec![], false, &keep).unwrap();
+        let page = lists
+            .page("PL1", starts[0].load, vec![], vec![], false, &keep)
+            .unwrap();
         assert_eq!(page.done, Some(Done::NotKept));
         assert!(!lists.known("PL1"));
         // What's on screen or playing stays when its load ends, however full it is.
-        let page = lists.page("PL8", starts[7].load, vec![], vec![], false, &keep).unwrap();
+        let page = lists
+            .page("PL8", starts[7].load, vec![], vec![], false, &keep)
+            .unwrap();
         assert_eq!(page.done, Some(Done::Kept));
         assert_eq!(lists.opened.len(), 9);
     }
@@ -560,9 +751,15 @@ mod tests {
         let now = Instant::now();
         assert!(lists.visit("PL1", false, now).is_some());
         assert_eq!(lists.visit("PL1", false, now), None);
-        lists.arrived(1, collection("PL1", &["a"]), false, &[]).unwrap();
+        lists
+            .arrived(1, collection("PL1", &["a"]), false, &[])
+            .unwrap();
         assert_eq!(lists.visit("PL1", false, Instant::now()), None);
-        assert!(lists.visit("PL1", false, Instant::now() + Duration::from_secs(6 * 60)).is_some());
+        assert!(
+            lists
+                .visit("PL1", false, Instant::now() + Duration::from_secs(6 * 60))
+                .is_some()
+        );
     }
 
     #[test]
@@ -575,10 +772,16 @@ mod tests {
         // The old account's answer is dropped, also once the same list loads again.
         let again = lists.load("PL2", false, false).unwrap();
         assert_ne!(again.load, s.load);
-        assert_eq!(lists.arrived(s.load, collection("PL2", &["a"]), false, &[]), None);
+        assert_eq!(
+            lists.arrived(s.load, collection("PL2", &["a"]), false, &[]),
+            None
+        );
         // A deleted playlist: its load's answer is dropped too.
         lists.forget("PL2");
-        assert_eq!(lists.arrived(again.load, collection("PL2", &["a"]), false, &[]), None);
+        assert_eq!(
+            lists.arrived(again.load, collection("PL2", &["a"]), false, &[]),
+            None
+        );
     }
 
     #[test]
@@ -588,8 +791,14 @@ mod tests {
         edits.confirm_removal("PL1");
         let mut c = collection("PL1", &["a", "b", "c", "d"]);
         edits.correct_collection(&mut c);
-        assert_eq!(c.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["a", "d"]);
-        assert_eq!(c.set_ids, [Some("set-a".to_owned()), Some("set-d".to_owned())]);
+        assert_eq!(
+            c.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["a", "d"]
+        );
+        assert_eq!(
+            c.set_ids,
+            [Some("set-a".to_owned()), Some("set-d".to_owned())]
+        );
         assert_eq!(c.count, Some(2));
         // Another playlist is left alone.
         let mut other = collection("PL2", &["b"]);
@@ -603,7 +812,10 @@ mod tests {
         let mut lm = collection("LM", &["x", "z", "w"]);
         edits.correct_collection(&mut lm);
         // x unliked; y liked but not listed yet; z's unlike was refused, so it stays.
-        assert_eq!(lm.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["y", "z", "w"]);
+        assert_eq!(
+            lm.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["y", "z", "w"]
+        );
         assert_eq!(lm.set_ids.len(), 3);
         assert_eq!(lm.count, Some(3));
         assert_eq!(lm.byline(), "3 songs");

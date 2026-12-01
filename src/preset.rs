@@ -232,7 +232,17 @@ pub struct CoverStyle {
 
 impl Default for CoverStyle {
     fn default() -> Self {
-        Self { layout: Layout::Split, side: Side::Left, shape: Shape::Rounded, radius: 12.0, spin_secs: 60.0, brightness: 1.0, size: 1.0, shadow: 0.55, glow: 0.0 }
+        Self {
+            layout: Layout::Split,
+            side: Side::Left,
+            shape: Shape::Rounded,
+            radius: 12.0,
+            spin_secs: 60.0,
+            brightness: 1.0,
+            size: 1.0,
+            shadow: 0.55,
+            glow: 0.0,
+        }
     }
 }
 
@@ -254,7 +264,11 @@ pub struct Chrome {
 
 impl Default for Chrome {
     fn default() -> Self {
-        Self { glass: 1.0, radius: 18.0, player_bar: PlayerBar::Docked }
+        Self {
+            glass: 1.0,
+            radius: 18.0,
+            player_bar: PlayerBar::Docked,
+        }
     }
 }
 
@@ -367,7 +381,9 @@ impl Preset {
         Self {
             id: DEFAULT_ID.into(),
             name: "BitChord".into(),
-            blurb: "The app's own look: animated album-art background, left-aligned karaoke lyrics.".into(),
+            blurb:
+                "The app's own look: animated album-art background, left-aligned karaoke lyrics."
+                    .into(),
             accent: "cover".into(),
             ..Default::default()
         }
@@ -431,7 +447,9 @@ pub fn set_active(id: &str) {
 }
 
 pub fn active() -> &'static Preset {
-    &all()[ACTIVE.load(std::sync::atomic::Ordering::Relaxed).min(all().len() - 1)]
+    &all()[ACTIVE
+        .load(std::sync::atomic::Ordering::Relaxed)
+        .min(all().len() - 1)]
 }
 
 /// The preset's cover thumbnail (JPEG), if it has one.
@@ -447,14 +465,24 @@ mod tests {
     /// Every bundled preset parses, has a cover thumbnail and a unique id.
     #[test]
     fn presets_are_complete() {
-        let list: Vec<Preset> = serde_json::from_str(include_str!("../assets/themes/presets.json")).expect("presets.json parses");
+        let list: Vec<Preset> = serde_json::from_str(include_str!("../assets/themes/presets.json"))
+            .expect("presets.json parses");
         assert_eq!(list.len(), 27);
         let mut ids = std::collections::HashSet::new();
         for p in &list {
             assert!(ids.insert(p.id.clone()), "duplicate id {}", p.id);
-            assert!(!p.name.is_empty() && !p.creators.is_empty() && !p.blurb.is_empty(), "{} lacks name/creators/blurb", p.id);
+            assert!(
+                !p.name.is_empty() && !p.creators.is_empty() && !p.blurb.is_empty(),
+                "{} lacks name/creators/blurb",
+                p.id
+            );
             assert!(cover(&p.id).is_some(), "{} has no cover", p.id);
-            assert!(matches!(p.accent.as_str(), "cover" | "system" | "") || hex(&p.accent).is_some(), "{} accent {}", p.id, p.accent);
+            assert!(
+                matches!(p.accent.as_str(), "cover" | "system" | "") || hex(&p.accent).is_some(),
+                "{} accent {}",
+                p.id,
+                p.accent
+            );
         }
         assert_eq!(all().len(), list.len() + 1);
         assert_eq!(get("nope").id, DEFAULT_ID);

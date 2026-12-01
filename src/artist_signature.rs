@@ -3,7 +3,7 @@
 //! Nothing is asked of anywhere until a link is typed into Settings. The contract is
 //! the one BitChord's desktop build has always used: `{artist}` in the link is
 //! replaced with the encoded name, a bare host gets `/v1/signatures`, and anything
-//! else has `artist=…&type=handwritten` appended.
+//! else has `artist=â€¦&type=handwritten` appended.
 
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
@@ -21,23 +21,34 @@ pub struct Signature {
 /// A link often arrives out of a chat message with its prose still attached, so the
 /// field is read for the address rather than taken whole.
 pub fn endpoint(raw: &str) -> String {
-    let Some(start) = raw.find("http") else { return String::new() };
+    let Some(start) = raw.find("http") else {
+        return String::new();
+    };
     let rest = &raw[start..];
     if !(rest.starts_with("http://") || rest.starts_with("https://")) {
         return String::new();
     }
-    let end = rest.find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'' | '\\')).unwrap_or(rest.len());
-    rest[..end].trim_end_matches(['/', '.', ',', ';', ':']).to_owned()
+    let end = rest
+        .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'' | '\\'))
+        .unwrap_or(rest.len());
+    rest[..end]
+        .trim_end_matches(['/', '.', ',', ';', ':'])
+        .to_owned()
 }
 
 /// The request for one artist against `endpoint`, with `encoded` already encoded.
 pub fn request_url(endpoint: &str, encoded: &str) -> String {
-    let path = endpoint.split_once("://").map_or(endpoint, |(_, rest)| rest);
+    let path = endpoint
+        .split_once("://")
+        .map_or(endpoint, |(_, rest)| rest);
     let path = path.split('?').next().unwrap_or(path).trim_end_matches('/');
     if endpoint.contains("{artist}") {
         endpoint.replace("{artist}", encoded)
     } else if !path.contains('/') {
-        format!("{}/v1/signatures?artist={encoded}&type=handwritten", endpoint.trim_end_matches('/'))
+        format!(
+            "{}/v1/signatures?artist={encoded}&type=handwritten",
+            endpoint.trim_end_matches('/')
+        )
     } else {
         let sep = if endpoint.contains('?') { '&' } else { '?' };
         format!("{endpoint}{sep}artist={encoded}&type=handwritten")
@@ -60,7 +71,12 @@ pub async fn lookup(http: &reqwest::Client, endpoint: &str, name: &str) -> Optio
     }
     let encoded: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
     let url = request_url(endpoint, &encoded);
-    let body = match http.get(&url).send().await.and_then(|r| r.error_for_status()) {
+    let body = match http
+        .get(&url)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+    {
         Ok(r) => r.bytes().await.ok()?,
         Err(e) => {
             log::debug!("artist signature: the service did not answer ({e})");
@@ -81,7 +97,12 @@ pub async fn lookup(http: &reqwest::Client, endpoint: &str, name: &str) -> Optio
             return None;
         }
     };
-    let bytes = match http.get(&asset).send().await.and_then(|r| r.error_for_status()) {
+    let bytes = match http
+        .get(&asset)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+    {
         Ok(r) => r.bytes().await.ok()?,
         Err(e) => {
             log::debug!("artist signature: the asset did not download ({e})");
@@ -118,12 +139,17 @@ fn ink(img: &image::RgbaImage) -> Signature {
         let a = if transparent {
             p[3]
         } else {
-            let luma = (u32::from(p[0]) * 299 + u32::from(p[1]) * 587 + u32::from(p[2]) * 114) / 1000;
+            let luma =
+                (u32::from(p[0]) * 299 + u32::from(p[1]) * 587 + u32::from(p[2]) * 114) / 1000;
             (255 - luma) as u8
         };
         p.copy_from_slice(&[255, 255, 255, a]);
     }
-    Signature { width: img.width() as usize, height: img.height() as usize, rgba }
+    Signature {
+        width: img.width() as usize,
+        height: img.height() as usize,
+        rgba,
+    }
 }
 
 /// The best transparent signature in an answer: a known licence beats a review, an
@@ -133,12 +159,25 @@ pub fn pick_url(root: &Value) -> Option<String> {
     let signatures = root.get("signatures")?.as_array()?;
     let mut best: Option<(u32, u64, String)> = None;
     for s in signatures {
-        let Some(asset) = s.get("asset") else { continue };
-        let Some(url) = asset.get("url").and_then(Value::as_str).filter(|u| u.starts_with("https://")) else { continue };
-        let format = asset.get("format").and_then(Value::as_str).map(str::to_ascii_lowercase);
+        let Some(asset) = s.get("asset") else {
+            continue;
+        };
+        let Some(url) = asset
+            .get("url")
+            .and_then(Value::as_str)
+            .filter(|u| u.starts_with("https://"))
+        else {
+            continue;
+        };
+        let format = asset
+            .get("format")
+            .and_then(Value::as_str)
+            .map(str::to_ascii_lowercase);
         let format_score = match format.as_deref() {
-            Some("svg") => 2,
-            Some("png") => 1,
+            Some("svg") => 4,
+            Some("png") => 3,
+            Some("webp") => 2,
+            Some("jpg" | "jpeg") => 1,
             _ => continue,
         };
         let license = match s.pointer("/license/status").and_then(Value::as_str) {
@@ -156,9 +195,18 @@ pub fn pick_url(root: &Value) -> Option<String> {
         let height = asset.get("height").and_then(Value::as_u64).unwrap_or(0);
         let panoramic = u32::from(height > 0 && width * 10 >= height * 14);
         let score = license * 1000 + format_score * 100 + verified * 10 + panoramic;
-        let Some(raster) = (if format.as_deref() == Some("svg") { wikimedia_raster(url) } else { Some(url.split('?').next().unwrap_or(url).to_owned()) }) else { continue };
+        let Some(raster) = (if format.as_deref() == Some("svg") {
+            wikimedia_raster(url)
+        } else {
+            Some(url.to_owned())
+        }) else {
+            continue;
+        };
         let area = width.saturating_mul(height);
-        if best.as_ref().is_none_or(|(s, a, _)| (score, area) > (*s, *a)) {
+        if best
+            .as_ref()
+            .is_none_or(|(s, a, _)| (score, area) > (*s, *a))
+        {
             best = Some((score, area, raster));
         }
     }
@@ -183,21 +231,36 @@ mod tests {
 
     #[test]
     fn a_pasted_sentence_leaves_its_address() {
-        assert_eq!(endpoint("try this https://sig.example.net/api, thanks!"), "https://sig.example.net/api");
-        assert_eq!(endpoint("https://sig.example.net/."), "https://sig.example.net");
+        assert_eq!(
+            endpoint("try this https://sig.example.net/api, thanks!"),
+            "https://sig.example.net/api"
+        );
+        assert_eq!(
+            endpoint("https://sig.example.net/."),
+            "https://sig.example.net"
+        );
         assert_eq!(endpoint("no link here"), "");
     }
 
     #[test]
     fn requests_follow_the_three_shapes() {
-        assert_eq!(request_url("https://sig.example.net/api/{artist}", "Slay%20yyyter"), "https://sig.example.net/api/Slay%20yyyter");
-        assert_eq!(request_url("https://sig.example.net", "A"), "https://sig.example.net/v1/signatures?artist=A&type=handwritten");
-        assert_eq!(request_url("https://sig.example.net/api?x=1", "A"), "https://sig.example.net/api?x=1&artist=A&type=handwritten");
+        assert_eq!(
+            request_url("https://sig.example.net/api/{artist}", "Slay%20yyyter"),
+            "https://sig.example.net/api/Slay%20yyyter"
+        );
+        assert_eq!(
+            request_url("https://sig.example.net", "A"),
+            "https://sig.example.net/v1/signatures?artist=A&type=handwritten"
+        );
+        assert_eq!(
+            request_url("https://sig.example.net/api?x=1", "A"),
+            "https://sig.example.net/api?x=1&artist=A&type=handwritten"
+        );
     }
 
     #[test]
     fn keys_ignore_accents_case_and_punctuation() {
-        assert_eq!(key("Beyoncé"), "beyonce");
+        assert_eq!(key("Beyonc\u{00E9}"), "beyonce");
         assert_eq!(key("Tyler, The Creator"), "tylerthecreator");
     }
 
@@ -215,8 +278,11 @@ mod tests {
     #[test]
     fn wikimedia_marks_get_a_thumbnail_url() {
         assert_eq!(
-            wikimedia_raster("https://upload.wikimedia.org/wikipedia/commons/a/ab/Signature.svg").as_deref(),
-            Some("https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Signature.svg/960px-Signature.svg.png"),
+            wikimedia_raster("https://upload.wikimedia.org/wikipedia/commons/a/ab/Signature.svg")
+                .as_deref(),
+            Some(
+                "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Signature.svg/960px-Signature.svg.png"
+            ),
         );
         assert_eq!(wikimedia_raster("https://example.com/Signature.svg"), None);
     }
@@ -230,9 +296,17 @@ mod tests {
 
     #[test]
     fn a_scan_on_paper_takes_its_darkness_as_ink() {
-        let dark = ink(&image::RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 0, 255])));
+        let dark = ink(&image::RgbaImage::from_pixel(
+            1,
+            1,
+            image::Rgba([0, 0, 0, 255]),
+        ));
         assert_eq!(dark.rgba, vec![255, 255, 255, 255]);
-        let paper = ink(&image::RgbaImage::from_pixel(1, 1, image::Rgba([255, 255, 255, 255])));
+        let paper = ink(&image::RgbaImage::from_pixel(
+            1,
+            1,
+            image::Rgba([255, 255, 255, 255]),
+        ));
         assert_eq!(paper.rgba, vec![255, 255, 255, 0]);
     }
 }

@@ -32,8 +32,16 @@ pub struct Player {
 type Reply<T> = oneshot::Sender<anyhow::Result<T>>;
 
 enum Job {
-    Preprocess { base: String, reply: Reply<String> },
-    Solve { path: PathBuf, n: Option<String>, sig: Option<String>, reply: Reply<(Option<String>, Option<String>)> },
+    Preprocess {
+        base: String,
+        reply: Reply<String>,
+    },
+    Solve {
+        path: PathBuf,
+        n: Option<String>,
+        sig: Option<String>,
+        reply: Reply<(Option<String>, Option<String>)>,
+    },
 }
 
 pub struct Solver {
@@ -47,7 +55,12 @@ pub struct Solver {
 
 impl Solver {
     pub fn new(data_dir: &Path) -> Self {
-        Self { dir: data_dir.join("ejs"), worker: Mutex::new(None), player: tokio::sync::Mutex::new(None), failed: Mutex::new(None) }
+        Self {
+            dir: data_dir.join("ejs"),
+            worker: Mutex::new(None),
+            player: tokio::sync::Mutex::new(None),
+            failed: Mutex::new(None),
+        }
     }
 
     /// The current player version, preprocessed and ready to solve with.
@@ -56,7 +69,12 @@ impl Solver {
         if let Some((p, _)) = cached.as_ref().filter(|(_, at)| at.elapsed() < PLAYER_TTL) {
             return Ok(p.clone());
         }
-        if self.failed.lock().unwrap().is_some_and(|at| at.elapsed() < Duration::from_secs(600)) {
+        if self
+            .failed
+            .lock()
+            .unwrap()
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(600))
+        {
             anyhow::bail!("the player couldn't be prepared a moment ago");
         }
         let res = self.prepare(http).await;
@@ -68,16 +86,35 @@ impl Solver {
     }
 
     async fn prepare(&self, http: &reqwest::Client) -> anyhow::Result<Player> {
-        let iframe = http.get("https://www.youtube.com/iframe_api").send().await?.error_for_status()?.text().await?;
-        let id = player_id(&iframe).ok_or_else(|| anyhow::anyhow!("no player version in iframe_api"))?;
+        let iframe = http
+            .get("https://www.youtube.com/iframe_api")
+            .send()
+            .await?
+            .error_for_status()?
+            .text()
+            .await?;
+        let id =
+            player_id(&iframe).ok_or_else(|| anyhow::anyhow!("no player version in iframe_api"))?;
         let script = self.dir.join(format!("{id}.js"));
-        let sts = match std::fs::read_to_string(self.dir.join(format!("{id}.sts"))).ok().and_then(|s| s.trim().parse().ok()) {
+        let sts = match std::fs::read_to_string(self.dir.join(format!("{id}.sts")))
+            .ok()
+            .and_then(|s| s.trim().parse().ok())
+        {
             Some(sts) if script.exists() => sts,
             _ => {
                 let t = Instant::now();
-                let url = format!("https://www.youtube.com/s/player/{id}/player_ias.vflset/en_US/base.js");
-                let base = http.get(url).send().await?.error_for_status()?.text().await?;
-                let sts = signature_timestamp(&base).ok_or_else(|| anyhow::anyhow!("no signatureTimestamp in player {id}"))?;
+                let url = format!(
+                    "https://www.youtube.com/s/player/{id}/player_ias.vflset/en_US/base.js"
+                );
+                let base = http
+                    .get(url)
+                    .send()
+                    .await?
+                    .error_for_status()?
+                    .text()
+                    .await?;
+                let sts = signature_timestamp(&base)
+                    .ok_or_else(|| anyhow::anyhow!("no signatureTimestamp in player {id}"))?;
                 let (reply, rx) = oneshot::channel();
                 self.send(Job::Preprocess { base, reply })?;
                 let pre = rx.await??;
@@ -109,16 +146,31 @@ impl Solver {
         self.solve(&player, None, None).await.map(|_| ())
     }
 
-    pub async fn solve(&self, player: &Player, n: Option<String>, sig: Option<String>) -> anyhow::Result<(Option<String>, Option<String>)> {
+    pub async fn solve(
+        &self,
+        player: &Player,
+        n: Option<String>,
+        sig: Option<String>,
+    ) -> anyhow::Result<(Option<String>, Option<String>)> {
         let path = self.dir.join(format!("{}.js", player.id));
         let (reply, rx) = oneshot::channel();
-        self.send(Job::Solve { path: path.clone(), n: n.clone(), sig: sig.clone(), reply })?;
+        self.send(Job::Solve {
+            path: path.clone(),
+            n: n.clone(),
+            sig: sig.clone(),
+            reply,
+        })?;
         match rx.await {
             Ok(res) => res,
             // The worker hit its idle timeout just as the job arrived; a new one takes it.
             Err(_) => {
                 let (reply, rx) = oneshot::channel();
-                self.send(Job::Solve { path, n, sig, reply })?;
+                self.send(Job::Solve {
+                    path,
+                    n,
+                    sig,
+                    reply,
+                })?;
                 rx.await?
             }
         }
@@ -134,32 +186,40 @@ impl Solver {
             }
         }
         let (tx, rx) = crossbeam_channel::unbounded();
-        std::thread::Builder::new().name("jsc".into()).spawn(move || {
-            let mut loaded: Option<(PathBuf, Runtime, Context)> = None;
-            loop {
-                match rx.recv_timeout(IDLE) {
-                    Ok(Job::Preprocess { base, reply }) => {
-                        let _ = reply.send(preprocess(&base));
-                    }
-                    Ok(Job::Solve { path, n, sig, reply }) => {
-                        if loaded.as_ref().is_none_or(|(p, ..)| *p != path) {
-                            loaded = None;
-                            match load(&path) {
-                                Ok((rt, ctx)) => loaded = Some((path, rt, ctx)),
-                                Err(e) => {
-                                    let _ = reply.send(Err(e));
-                                    continue;
+        std::thread::Builder::new()
+            .name("jsc".into())
+            .spawn(move || {
+                let mut loaded: Option<(PathBuf, Runtime, Context)> = None;
+                loop {
+                    match rx.recv_timeout(IDLE) {
+                        Ok(Job::Preprocess { base, reply }) => {
+                            let _ = reply.send(preprocess(&base));
+                        }
+                        Ok(Job::Solve {
+                            path,
+                            n,
+                            sig,
+                            reply,
+                        }) => {
+                            if loaded.as_ref().is_none_or(|(p, ..)| *p != path) {
+                                loaded = None;
+                                match load(&path) {
+                                    Ok((rt, ctx)) => loaded = Some((path, rt, ctx)),
+                                    Err(e) => {
+                                        let _ = reply.send(Err(e));
+                                        continue;
+                                    }
                                 }
                             }
+                            let (.., ctx) = loaded.as_ref().unwrap();
+                            let _ = reply.send(solve(ctx, n, sig));
                         }
-                        let (.., ctx) = loaded.as_ref().unwrap();
-                        let _ = reply.send(solve(ctx, n, sig));
+                        Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => return,
                     }
-                    Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => return,
                 }
-            }
-        })?;
-        tx.send(job).map_err(|_| anyhow::anyhow!("solver thread failed to start"))?;
+            })?;
+        tx.send(job)
+            .map_err(|_| anyhow::anyhow!("solver thread failed to start"))?;
         *worker = Some(tx);
         Ok(())
     }
@@ -168,7 +228,10 @@ impl Solver {
 fn js_err(ctx: &rquickjs::Ctx, e: rquickjs::Error) -> anyhow::Error {
     if matches!(e, rquickjs::Error::Exception) {
         let ex = ctx.catch();
-        let msg = ex.as_exception().map(|x| x.to_string()).or_else(|| ex.as_string().and_then(|s| s.to_string().ok()));
+        let msg = ex
+            .as_exception()
+            .map(|x| x.to_string())
+            .or_else(|| ex.as_string().and_then(|s| s.to_string().ok()));
         anyhow::anyhow!("js: {}", msg.unwrap_or_else(|| "exception".into()))
     } else {
         anyhow::anyhow!("js: {e}")
@@ -196,7 +259,10 @@ fn load(path: &Path) -> anyhow::Result<(Runtime, Context)> {
     let ctx = Context::full(&rt)?;
     let cached = path.with_extension("qbc");
     let fresh = match std::fs::read(&cached) {
-        Ok(bc) => ctx.with(|ctx| run_bytecode(&ctx, &bc)).inspect_err(|e| log::info!("jsc: cached bytecode unusable ({e:#}); recompiling")).is_err(),
+        Ok(bc) => ctx
+            .with(|ctx| run_bytecode(&ctx, &bc))
+            .inspect_err(|e| log::info!("jsc: cached bytecode unusable ({e:#}); recompiling"))
+            .is_err(),
         Err(_) => true,
     };
     if fresh {
@@ -215,16 +281,25 @@ fn compile(pre: &str) -> anyhow::Result<Vec<u8>> {
     rt.set_max_stack_size(64 << 20);
     let ctx = Context::full(&rt)?;
     // QuickJS's parser wants a NUL after the source.
-    let src = format!("var _r = {{n: null, sig: null}};\n(function (_result) {{\n{pre}\n}})(_r);\n\0");
+    let src =
+        format!("var _r = {{n: null, sig: null}};\n(function (_result) {{\n{pre}\n}})(_r);\n\0");
     ctx.with(|ctx| unsafe {
         let c = ctx.as_raw().as_ptr();
         let flags = (qjs::JS_EVAL_TYPE_GLOBAL | qjs::JS_EVAL_FLAG_COMPILE_ONLY) as i32;
-        let f = qjs::JS_Eval(c, src.as_ptr().cast(), (src.len() - 1) as _, c"solver.js".as_ptr(), flags);
+        let f = qjs::JS_Eval(
+            c,
+            src.as_ptr().cast(),
+            (src.len() - 1) as _,
+            c"solver.js".as_ptr(),
+            flags,
+        );
         if qjs::JS_IsException(f) {
             return Err(js_err(&ctx, rquickjs::Error::Exception));
         }
         let mut len = 0;
-        let flags = (qjs::JS_WRITE_OBJ_BYTECODE | qjs::JS_WRITE_OBJ_STRIP_SOURCE | qjs::JS_WRITE_OBJ_STRIP_DEBUG) as i32;
+        let flags = (qjs::JS_WRITE_OBJ_BYTECODE
+            | qjs::JS_WRITE_OBJ_STRIP_SOURCE
+            | qjs::JS_WRITE_OBJ_STRIP_DEBUG) as i32;
         let buf = qjs::JS_WriteObject(c, &mut len, f, flags);
         qjs::JS_FreeValue(c, f);
         anyhow::ensure!(!buf.is_null(), "js: couldn't write bytecode");
@@ -238,7 +313,12 @@ fn compile(pre: &str) -> anyhow::Result<Vec<u8>> {
 fn run_bytecode(ctx: &rquickjs::Ctx, bc: &[u8]) -> anyhow::Result<()> {
     unsafe {
         let c = ctx.as_raw().as_ptr();
-        let f = qjs::JS_ReadObject(c, bc.as_ptr(), bc.len() as _, qjs::JS_READ_OBJ_BYTECODE as i32);
+        let f = qjs::JS_ReadObject(
+            c,
+            bc.as_ptr(),
+            bc.len() as _,
+            qjs::JS_READ_OBJ_BYTECODE as i32,
+        );
         if qjs::JS_IsException(f) {
             return Err(js_err(ctx, rquickjs::Error::Exception));
         }
@@ -252,7 +332,11 @@ fn run_bytecode(ctx: &rquickjs::Ctx, bc: &[u8]) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn solve(ctx: &Context, n: Option<String>, sig: Option<String>) -> anyhow::Result<(Option<String>, Option<String>)> {
+fn solve(
+    ctx: &Context,
+    n: Option<String>,
+    sig: Option<String>,
+) -> anyhow::Result<(Option<String>, Option<String>)> {
     ctx.with(|ctx| {
         let run = |kind: &str, input: Option<String>| -> anyhow::Result<Option<String>> {
             let Some(input) = input else { return Ok(None) };
@@ -269,7 +353,8 @@ fn player_id(iframe: &str) -> Option<String> {
     iframe.match_indices("player").find_map(|(i, _)| {
         let rest = iframe[i + 6..].trim_start_matches(['\\', '/']);
         let id = rest.get(..8)?;
-        (id.bytes().all(|b| b.is_ascii_hexdigit()) && rest[8..].starts_with(['\\', '/'])).then(|| id.to_owned())
+        (id.bytes().all(|b| b.is_ascii_hexdigit()) && rest[8..].starts_with(['\\', '/']))
+            .then(|| id.to_owned())
     })
 }
 
@@ -277,7 +362,10 @@ fn player_id(iframe: &str) -> Option<String> {
 fn signature_timestamp(base: &str) -> Option<u32> {
     ["signatureTimestamp", "sts"].iter().find_map(|key| {
         base.match_indices(key).find_map(|(i, _)| {
-            let rest = base[i + key.len()..].trim_start().strip_prefix(':')?.trim_start();
+            let rest = base[i + key.len()..]
+                .trim_start()
+                .strip_prefix(':')?
+                .trim_start();
             let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
             (digits.len() == 5).then(|| digits.parse().ok()).flatten()
         })
@@ -290,8 +378,17 @@ mod tests {
 
     #[test]
     fn finds_player_id_and_sts() {
-        assert_eq!(player_id(r"var a='https:\/\/www.youtube.com\/s\/player\/5203c085\/www-widgetapi.vflset'").as_deref(), Some("5203c085"));
-        assert_eq!(signature_timestamp("x={a:1,signatureTimestamp:20732,b:2}"), Some(20732));
+        assert_eq!(
+            player_id(
+                r"var a='https:\/\/www.youtube.com\/s\/player\/5203c085\/www-widgetapi.vflset'"
+            )
+            .as_deref(),
+            Some("5203c085")
+        );
+        assert_eq!(
+            signature_timestamp("x={a:1,signatureTimestamp:20732,b:2}"),
+            Some(20732)
+        );
         assert_eq!(signature_timestamp("sts:123,sts:20733"), Some(20733));
     }
 }

@@ -52,7 +52,12 @@ pub fn visual(text: &str) -> Cow<'_, str> {
     if !has_rtl(text) {
         return Cow::Borrowed(text);
     }
-    Cow::Owned(text.split('\n').map(|l| visual_pieces(l).concat()).collect::<Vec<_>>().join("\n"))
+    Cow::Owned(
+        text.split('\n')
+            .map(|l| visual_pieces(l).concat())
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
 }
 
 /// A layout job showing `text` in display order. Each RTL word is a section of its own:
@@ -68,7 +73,11 @@ pub fn job(text: &str, font: egui::FontId, color: egui::Color32) -> egui::text::
     let push = |job: &mut egui::text::LayoutJob, s: &str| {
         let start = job.text.len();
         job.text.push_str(s);
-        job.sections.push(LayoutSection { leading_space: 0.0, byte_range: ByteIndex(start)..ByteIndex(job.text.len()), format: format.clone() });
+        job.sections.push(LayoutSection {
+            leading_space: 0.0,
+            byte_range: ByteIndex(start)..ByteIndex(job.text.len()),
+            format: format.clone(),
+        });
     };
     for (i, line) in text.split('\n').enumerate() {
         if i > 0 {

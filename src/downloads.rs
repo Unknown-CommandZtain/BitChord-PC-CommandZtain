@@ -7,7 +7,10 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, RwLock};
+
+// COMMANDZTAIN_BUILD51_DELETE_DOWNLOAD
+static FILE_OPERATION: Mutex<()> = Mutex::new(());
 
 use serde::{Deserialize, Serialize};
 
@@ -35,13 +38,22 @@ struct State {
     folder: PathBuf,
 }
 
-static STATE: LazyLock<RwLock<State>> =
-    LazyLock::new(|| RwLock::new(State { index: HashMap::new(), file: PathBuf::new(), folder: default_folder() }));
+static STATE: LazyLock<RwLock<State>> = LazyLock::new(|| {
+    RwLock::new(State {
+        index: HashMap::new(),
+        file: PathBuf::new(),
+        folder: default_folder(),
+    })
+});
 
 /// Music\BitChord.
 pub fn default_folder() -> PathBuf {
     let base = directories::UserDirs::new()
-        .and_then(|u| u.audio_dir().map(Path::to_path_buf).or_else(|| Some(u.home_dir().join("Music"))))
+        .and_then(|u| {
+            u.audio_dir()
+                .map(Path::to_path_buf)
+                .or_else(|| Some(u.home_dir().join("Music")))
+        })
         .unwrap_or_else(|| PathBuf::from("."));
     base.join("BitChord")
 }
@@ -49,11 +61,18 @@ pub fn default_folder() -> PathBuf {
 /// Load the index; `folder` is the saved setting (empty for the default).
 pub fn init(data_dir: &Path, folder: &str) {
     let file = data_dir.join("downloads.json");
-    let index = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let index = std::fs::read(&file)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
     let mut st = STATE.write().unwrap();
     st.index = index;
     st.file = file;
-    st.folder = if folder.is_empty() { default_folder() } else { PathBuf::from(folder) };
+    st.folder = if folder.is_empty() {
+        default_folder()
+    } else {
+        PathBuf::from(folder)
+    };
 }
 
 pub fn folder() -> PathBuf {
@@ -68,7 +87,11 @@ pub fn set_folder(folder: PathBuf) {
 pub fn pick_folder(ctx: &egui::Context) {
     let ctx = ctx.clone();
     std::thread::spawn(move || {
-        if let Some(dir) = rfd::FileDialog::new().set_title("Download folder").set_directory(folder()).pick_folder() {
+        if let Some(dir) = rfd::FileDialog::new()
+            .set_title("Download folder")
+            .set_directory(folder())
+            .pick_folder()
+        {
             set_folder(dir);
             ctx.request_repaint();
         }
@@ -91,18 +114,31 @@ pub fn show_file(path: &Path) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", path.display())).spawn();
+        let _ = std::process::Command::new("explorer")
+            .raw_arg(format!("/select,\"{}\"", path.display()))
+            .spawn();
     }
     // macOS: Finder reveals it.
     #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").arg("-R").arg(path).spawn();
+    let _ = std::process::Command::new("open")
+        .arg("-R")
+        .arg(path)
+        .spawn();
     // Linux: the file manager's ShowItems selects it (Nautilus, Dolphin, Nemo, …);
     // without one, just open the folder.
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let uri = url::Url::from_file_path(path).map(|u| u.to_string()).unwrap_or_default();
+        let uri = url::Url::from_file_path(path)
+            .map(|u| u.to_string())
+            .unwrap_or_default();
         let shown = std::process::Command::new("dbus-send")
-            .args(["--session", "--print-reply", "--dest=org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems"])
+            .args([
+                "--session",
+                "--print-reply",
+                "--dest=org.freedesktop.FileManager1",
+                "/org/freedesktop/FileManager1",
+                "org.freedesktop.FileManager1.ShowItems",
+            ])
             .arg(format!("array:string:{uri}"))
             .arg("string:")
             .output()
@@ -115,7 +151,13 @@ pub fn show_file(path: &Path) {
 
 /// The song's file, if it's downloaded and still there.
 pub fn path(video_id: &str) -> Option<PathBuf> {
-    STATE.read().unwrap().index.get(video_id).map(|e| e.path.clone()).filter(|p| p.is_file())
+    STATE
+        .read()
+        .unwrap()
+        .index
+        .get(video_id)
+        .map(|e| e.path.clone())
+        .filter(|p| p.is_file())
 }
 
 /// The downloaded songs still on disk, newest first.
@@ -126,7 +168,9 @@ pub fn list() -> Vec<Track> {
         .values()
         .filter(|e| e.path.is_file())
         .filter_map(|e| {
-            let modified = std::fs::metadata(&e.path).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+            let modified = std::fs::metadata(&e.path)
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::UNIX_EPOCH);
             e.song.clone().map(|t| (modified, t))
         })
         .collect();
@@ -137,7 +181,10 @@ pub fn list() -> Vec<Track> {
 /// The downloaded song version of the music video `video_id`, if its file is still there.
 pub fn song_for(video_id: &str) -> Option<Track> {
     let st = STATE.read().unwrap();
-    st.index.values().find(|e| e.stands_for.as_deref() == Some(video_id) && e.path.is_file()).and_then(|e| e.song.clone())
+    st.index
+        .values()
+        .find(|e| e.stands_for.as_deref() == Some(video_id) && e.path.is_file())
+        .and_then(|e| e.song.clone())
 }
 
 /// A downloaded song's audio, as a complete stream buffer for playback.
@@ -145,17 +192,39 @@ pub fn open(video_id: &str) -> Option<Arc<Shared>> {
     let entry = STATE.read().unwrap().index.get(video_id).cloned()?;
     let data = std::fs::read(&entry.path).ok()?;
     log::info!("{video_id}: playing the downloaded file");
-    Some(Shared::from_bytes(data, entry.duration_ms, entry.loudness_db))
+    Some(Shared::from_bytes(
+        data,
+        entry.duration_ms,
+        entry.loudness_db,
+    ))
 }
 
 /// Write a downloaded song into the folder and remember it. Returns the file.
 /// `stands_for`: the music video `t` is the song version of.
-pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>, cover: Option<Vec<u8>>, stands_for: Option<String>) -> anyhow::Result<PathBuf> {
+pub fn save(
+    t: &Track,
+    audio: &[u8],
+    duration_ms: u64,
+    loudness_db: Option<f32>,
+    cover: Option<Vec<u8>>,
+    stands_for: Option<String>,
+) -> anyhow::Result<PathBuf> {
+    let _operation = FILE_OPERATION.lock().unwrap_or_else(|e| e.into_inner());
+
     let folder = folder();
     std::fs::create_dir_all(&folder)?;
-    let ext = if audio.get(4..8) == Some(b"ftyp") { "m4a" } else { "webm" };
+    let ext = if audio.get(4..8) == Some(b"ftyp") {
+        "m4a"
+    } else {
+        "webm"
+    };
     // A file already there for this song is replaced; another song's isn't.
-    let mine = STATE.read().unwrap().index.get(&t.id).map(|e| e.path.clone());
+    let mine = STATE
+        .read()
+        .unwrap()
+        .index
+        .get(&t.id)
+        .map(|e| e.path.clone());
     let stem = file_stem(t);
     let mut path = folder.join(format!("{stem}.{ext}"));
     let mut n = 2;
@@ -181,7 +250,16 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
     let mut st = STATE.write().unwrap();
     // Every entry keeps its song, so the Downloads page can list it later.
     let song = Some(t.clone());
-    st.index.insert(t.id.clone(), Entry { path: path.clone(), duration_ms, loudness_db, stands_for, song });
+    st.index.insert(
+        t.id.clone(),
+        Entry {
+            path: path.clone(),
+            duration_ms,
+            loudness_db,
+            stands_for,
+            song,
+        },
+    );
     if let Ok(json) = serde_json::to_vec(&st.index) {
         let _ = std::fs::write(&st.file, json);
     }
@@ -191,11 +269,28 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
 /// "Artists - Title", safe as a Windows file name.
 fn file_stem(t: &Track) -> String {
     let artists = t.artist_line();
-    let name = if artists.is_empty() { t.title.clone() } else { format!("{artists} - {}", t.title) };
-    let clean: String = name.chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c }).collect();
+    let name = if artists.is_empty() {
+        t.title.clone()
+    } else {
+        format!("{artists} - {}", t.title)
+    };
+    let clean: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
     let clean = clean.trim().trim_end_matches('.').trim();
     let clean: String = clean.chars().take(150).collect();
-    if clean.is_empty() { t.id.clone() } else { clean }
+    if clean.is_empty() {
+        t.id.clone()
+    } else {
+        clean
+    }
 }
 
 fn tag(path: &Path, t: &Track, cover: Option<Vec<u8>>) -> anyhow::Result<()> {
@@ -247,8 +342,131 @@ mod tests {
             plays: None,
             music_video: false,
         };
-        let t = track("What? / Why: \"Now\"...", vec![Link { name: "AC/DC".into(), id: None }]);
+        let t = track(
+            "What? / Why: \"Now\"...",
+            vec![Link {
+                name: "AC/DC".into(),
+                id: None,
+            }],
+        );
         assert_eq!(file_stem(&t), "AC_DC - What_ _ Why_ _Now_");
         assert_eq!(file_stem(&track("...", Vec::new())), "abc");
     }
+}
+
+/// Remove only the exact indexed download confirmed by the user.
+/// Returns whether the updated index was saved successfully.
+#[cfg(windows)]
+pub fn delete_download(video_id: &str, expected: &Path) -> anyhow::Result<bool> {
+    let _operation = FILE_OPERATION
+        .try_lock()
+        .map_err(|_| anyhow::anyhow!("A download operation is busy. Please try again."))?;
+
+    let file = {
+        let st = STATE.read().unwrap();
+
+        let entry = st
+            .index
+            .get(video_id)
+            .ok_or_else(|| anyhow::anyhow!("Download no longer exists."))?;
+
+        if entry.path.as_path() != expected {
+            anyhow::bail!("The download changed. Please confirm again.");
+        }
+
+        if st
+            .index
+            .iter()
+            .any(|(id, other)| id.as_str() != video_id && other.path == entry.path)
+        {
+            anyhow::bail!("This file is shared by another download.");
+        }
+
+        entry.path.clone()
+    };
+
+    // Never pass a directory, symbolic link or wildcard
+    // to the Windows Shell deletion operation.
+    let metadata = std::fs::symlink_metadata(&file)?;
+
+    if !metadata.file_type().is_file() {
+        anyhow::bail!("The download is not a regular file.");
+    }
+
+    recycle_download_file(&file)?;
+
+    // Only change the index after the file is removed.
+    let mut st = STATE.write().unwrap();
+    st.index.remove(video_id);
+
+    let saved = serde_json::to_vec(&st.index)
+        .ok()
+        .is_some_and(|json| std::fs::write(&st.file, json).is_ok());
+
+    if !saved {
+        log::warn!("Download deleted, but downloads.json could not be saved");
+    }
+
+    Ok(saved)
+}
+
+#[cfg(windows)]
+fn recycle_download_file(path: &Path) -> anyhow::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+
+    use windows::Win32::UI::Shell::{SHFILEOPSTRUCTW, SHFileOperationW};
+
+    // SHFileOperationW requires an absolute path and a
+    // double-NUL terminated source list.
+    let absolute = std::path::absolute(path)?;
+
+    let mut source: Vec<u16> = absolute.as_os_str().encode_wide().collect();
+
+    if source.iter().any(|&c| c == 0 || c == 42 || c == 63) {
+        anyhow::bail!("Unsupported download path.");
+    }
+
+    source.extend_from_slice(&[0, 0]);
+
+    let mut operation = SHFILEOPSTRUCTW {
+        // FO_DELETE
+        wFunc: 0x0003,
+
+        pFrom: PCWSTR(source.as_ptr()),
+
+        // FOF_ALLOWUNDO | FOF_WANTNUKEWARNING
+        // Prefer recycling; retain permanent-delete warnings.
+        fFlags: 0x0040 | 0x4000,
+
+        ..Default::default()
+    };
+
+    let result = unsafe { SHFileOperationW(&mut operation) };
+
+    if operation.fAnyOperationsAborted.as_bool() {
+        anyhow::bail!("Deletion cancelled.");
+    }
+
+    if result != 0 {
+        anyhow::bail!("Windows could not remove the file (code {result}).");
+    }
+
+    // Verify the original file is actually gone.
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        _ => {
+            anyhow::bail!("The downloaded file could not be removed.");
+        }
+    }
+}
+
+/// Resolve a liked song to an existing local audio file.
+/// A downloaded song version may stand for a music video.
+pub fn local_liked_track(track: &Track) -> Option<Track> {
+    if path(&track.id).is_some() {
+        return Some(track.clone());
+    }
+
+    song_for(&track.id).filter(|song| path(&song.id).is_some())
 }

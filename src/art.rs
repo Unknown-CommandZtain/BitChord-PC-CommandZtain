@@ -21,7 +21,10 @@ pub fn process(bytes: &[u8]) -> anyhow::Result<Art> {
     let small = image::imageops::resize(&img, SIZE, SIZE, image::imageops::FilterType::Triangle);
 
     let accent = palette(&small);
-    let mut px: Vec<[f32; 3]> = small.pixels().map(|p| [p[0] as f32, p[1] as f32, p[2] as f32]).collect();
+    let mut px: Vec<[f32; 3]> = small
+        .pixels()
+        .map(|p| [p[0] as f32, p[1] as f32, p[2] as f32])
+        .collect();
 
     // Kawarp's tint pass: pull near-black regions toward the accent so dark covers
     // still produce a coloured backdrop instead of a black one.
@@ -37,7 +40,10 @@ pub fn process(bytes: &[u8]) -> anyhow::Result<Art> {
     for _ in 0..3 {
         px = box_blur(&px, SIZE as usize, 6);
     }
-    let rgba = px.iter().flat_map(|p| [p[0] as u8, p[1] as u8, p[2] as u8, 255]).collect();
+    let rgba = px
+        .iter()
+        .flat_map(|p| [p[0] as u8, p[1] as u8, p[2] as u8, 255])
+        .collect();
     Ok(Art { rgba, accent })
 }
 
@@ -78,12 +84,19 @@ fn palette(img: &image::RgbImage) -> Color32 {
     let (mut sum, mut n) = ([0.0f32; 3], 0.0f32);
     let mut best = (0.0f32, [200.0, 60.0, 80.0]);
     for p in img.pixels() {
-        let rgb = [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0];
+        let rgb = [
+            p[0] as f32 / 255.0,
+            p[1] as f32 / 255.0,
+            p[2] as f32 / 255.0,
+        ];
         for c in 0..3 {
             sum[c] += rgb[c];
         }
         n += 1.0;
-        let (max, min) = (rgb[0].max(rgb[1]).max(rgb[2]), rgb[0].min(rgb[1]).min(rgb[2]));
+        let (max, min) = (
+            rgb[0].max(rgb[1]).max(rgb[2]),
+            rgb[0].min(rgb[1]).min(rgb[2]),
+        );
         let sat = if max > 0.0 { (max - min) / max } else { 0.0 };
         // Favour saturated, mid-to-bright pixels.
         let score = sat * sat * (1.0 - (max - 0.75).abs());
@@ -100,7 +113,11 @@ fn palette(img: &image::RgbImage) -> Color32 {
 fn lift(c: [f32; 3]) -> Color32 {
     let max = c[0].max(c[1]).max(c[2]).max(1.0);
     let k = (220.0 / max).max(1.0);
-    Color32::from_rgb((c[0] * k).min(255.0) as u8, (c[1] * k).min(255.0) as u8, (c[2] * k).min(255.0) as u8)
+    Color32::from_rgb(
+        (c[0] * k).min(255.0) as u8,
+        (c[1] * k).min(255.0) as u8,
+        (c[2] * k).min(255.0) as u8,
+    )
 }
 
 /// A neutral backdrop for when nothing is playing.
@@ -116,5 +133,8 @@ pub fn idle() -> Art {
             rgba.extend_from_slice(&[r as u8, g as u8, b as u8, 255]);
         }
     }
-    Art { rgba, accent: Color32::from_rgb(0xff, 0x4e, 0x6a) }
+    Art {
+        rgba,
+        accent: Color32::from_rgb(0xff, 0x4e, 0x6a),
+    }
 }

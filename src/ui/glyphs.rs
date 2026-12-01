@@ -54,7 +54,10 @@ fn texture(ui: &Ui, glyph: &'static [u8]) -> Option<egui::TextureId> {
         return Some(t.id());
     }
     let img = image::load_from_memory(glyph).ok()?.into_rgba8();
-    let color = ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
+    let color = ColorImage::from_rgba_unmultiplied(
+        [img.width() as usize, img.height() as usize],
+        img.as_raw(),
+    );
     let options = TextureOptions {
         magnification: egui::TextureFilter::Linear,
         minification: egui::TextureFilter::Linear,
@@ -73,7 +76,12 @@ pub fn draw(ui: &Ui, center: Pos2, size: f32, glyph: &'static [u8], tint: Color3
     }
     let Some(id) = texture(ui, glyph) else { return };
     let rect = Rect::from_center_size(center, vec2(size, size));
-    ui.painter().image(id, rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
+    ui.painter().image(
+        id,
+        rect,
+        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+        tint,
+    );
 }
 
 /// How many of the speaker's three arcs are lit at `volume`, as the desktop app counts them.

@@ -10,26 +10,41 @@ use crate::backend::{Req, Resp};
 use crate::model::{ShelfKind, Track};
 use crate::ytm::HomePage;
 
-use super::{Action, App, Dialog, HomeState, LibTab, MixFrom, Page, PlayingAs, Repeat, dev_var, shuffle};
+use super::{
+    Action, App, Dialog, HomeState, LibTab, MixFrom, Page, PlayingAs, Repeat, dev_var, shuffle,
+};
 
 impl App {
     pub(super) fn pump(&mut self, now: f64) {
+        #[cfg(windows)]
+        let music_media_active = !self.video_active;
+        #[cfg(not(windows))]
+        let music_media_active = true;
         let cover = self.media_cover.lock().unwrap().take();
         // The listed track's art, with what plays's title, artists and length.
         if let Some((id, file)) = cover
+            && music_media_active
             && self.current().is_some_and(|t| t.id == id)
             && self.mix_hold().is_none()
             && let Some(track) = self.playing_track().cloned()
             && let Some(m) = &mut self.media
         {
-            m.set_track(&track.title, &track.artist_line(), track.album.as_ref().map(|a| a.name.as_str()), Some(&file), track.duration);
+            m.set_track(
+                &track.title,
+                &track.artist_line(),
+                track.album.as_ref().map(|a| a.name.as_str()),
+                Some(&file),
+                track.duration,
+            );
         }
         while let Ok(r) = self.ch.resp_rx.try_recv() {
             self.on_resp(r, now);
         }
         while let Ok(ev) = self.ch.audio_rx.try_recv() {
             match ev {
-                AudioEvent::Finished { generation } if generation == self.generation && self.jam.guest() => {}
+                AudioEvent::Finished { generation }
+                    if generation == self.generation
+                        && (self.jam.guest() || self.party_bridge.following()) => {}
                 AudioEvent::Finished { generation } if generation == self.generation => {
                     if self.queue.repeat == Repeat::One {
                         self.play_current();
@@ -39,7 +54,12 @@ impl App {
                 }
                 AudioEvent::Finished { .. } => {}
                 // Crossfade into the next song; repeat-one and the end of the queue wait for the end.
-                AudioEvent::Ending { generation } if generation == self.generation && !self.jam.guest() && self.queue.repeat != Repeat::One => {
+                AudioEvent::Ending { generation }
+                    if generation == self.generation
+                        && !self.jam.guest()
+                        && !self.party_bridge.following()
+                        && self.queue.repeat != Repeat::One =>
+                {
                     // Automix: the next song eases in under this one, which keeps the
                     // player until the blend has given the next song the louder half
                     // (see `MixFrom`).
@@ -51,9 +71,18 @@ impl App {
                             .map(|d| d.as_secs_f32())
                             .or_else(|| from.duration.map(|d| d as f32))
                             .unwrap_or(0.0);
-                        let mix = self.audio.status.mix_secs(Some(std::time::Duration::from_secs_f32(total)));
+                        let mix = self
+                            .audio
+                            .status
+                            .mix_secs(Some(std::time::Duration::from_secs_f32(total)));
                         if total > 0.0 && mix > 0.5 {
-                            self.pending_mix = Some(MixFrom { track: from, total, mix, started: false, released: false });
+                            self.pending_mix = Some(MixFrom {
+                                track: from,
+                                total,
+                                mix,
+                                started: false,
+                                released: false,
+                            });
                         }
                     }
                     let before = self.playing_id().map(str::to_owned);
@@ -67,7 +96,11 @@ impl App {
                     }
                 }
                 AudioEvent::Ending { .. } => {}
-                AudioEvent::Interrupted { generation, at, reason } if generation == self.generation => self.recover(at, &reason),
+                AudioEvent::Interrupted {
+                    generation,
+                    at,
+                    reason,
+                } if generation == self.generation => self.recover(at, &reason),
                 AudioEvent::Interrupted { .. } => {}
                 AudioEvent::Error(e) => self.toast(e),
             }
@@ -84,28 +117,66 @@ impl App {
             self.mix_from = None;
         }
         while let Ok(ev) = self.ch.media_rx.try_recv() {
+            // COMMANDZTAIN_VIDEO_DRAG_SMTC_V2: FluentFlyout/media keys
+            // drive WebView2 when a video is selected, not the FLAC decoder.
+            #[cfg(windows)]
+            if self.video_active {
+                match ev {
+                    MediaControlEvent::Play => self.video_panel.command(
+                        "if (typeof player !== 'undefined' && player) player.playVideo();",
+                    ),
+                    MediaControlEvent::Pause | MediaControlEvent::Stop => self.video_panel.command(
+                        "if (typeof player !== 'undefined' && player) player.pauseVideo();",
+                    ),
+                    MediaControlEvent::Toggle => self.video_panel.command(
+                        "if (typeof player !== 'undefined' && player) { if ([1,3].includes(player.getPlayerState())) player.pauseVideo(); else player.playVideo(); }",
+                    ),
+                    MediaControlEvent::Next => self.video_next(),
+                    MediaControlEvent::Previous => self.video_previous(),
+                    _ => {}
+                }
+                continue;
+            }
             match ev {
-                MediaControlEvent::Play | MediaControlEvent::Pause if self.jam.guest() => self.toggle(),
+                MediaControlEvent::Play | MediaControlEvent::Pause if self.jam.guest() => {
+                    self.toggle()
+                }
                 MediaControlEvent::Play if self.resume_at.is_some() => self.toggle(),
                 MediaControlEvent::Play => self.audio.send(AudioCmd::Resume),
-                MediaControlEvent::Pause | MediaControlEvent::Stop => self.audio.send(AudioCmd::Pause),
+                MediaControlEvent::Pause | MediaControlEvent::Stop => {
+                    self.audio.send(AudioCmd::Pause)
+                }
                 MediaControlEvent::Toggle => self.toggle(),
                 MediaControlEvent::Next => self.next(),
                 MediaControlEvent::Previous => self.prev(),
                 _ => {}
             }
         }
-        if self.buffering && self.playing() {
+        if self.buffering
+            && self.playing()
+            && self
+                .audio
+                .status
+                .playing_gen
+                .load(std::sync::atomic::Ordering::Relaxed)
+                == self.generation
+        {
             self.buffering = false;
             self.skip_streak = 0;
             self.prefetch_next();
             // Dev hook: YTM_SEEK=<secs> jumps into the first track once it starts.
             if self.generation == 1 {
-                if let Some(s) = std::env::var("YTM_SEEK").ok().and_then(|v| v.parse::<f32>().ok()) {
+                if let Some(s) = std::env::var("YTM_SEEK")
+                    .ok()
+                    .and_then(|v| v.parse::<f32>().ok())
+                {
                     self.audio.send(AudioCmd::Seek(Duration::from_secs_f32(s)));
                 }
                 // YTM_SEEK_LATER=<secs>@<delay> seeks again that many seconds later.
-                if let Some((s, d)) = dev_var("YTM_SEEK_LATER").and_then(|v| v.split_once('@')).and_then(|(s, d)| Some((s.parse::<f32>().ok()?, d.parse::<f32>().ok()?))) {
+                if let Some((s, d)) = dev_var("YTM_SEEK_LATER")
+                    .and_then(|v| v.split_once('@'))
+                    .and_then(|(s, d)| Some((s.parse::<f32>().ok()?, d.parse::<f32>().ok()?)))
+                {
                     let audio = self.audio.clone();
                     std::thread::spawn(move || {
                         std::thread::sleep(Duration::from_secs_f32(d));
@@ -119,7 +190,10 @@ impl App {
             let q = self.search_text.trim().to_owned();
             // An empty box signed in shows the account's recent searches.
             if self.forgets_pending == 0 && (!q.is_empty() || self.logged_in) {
-                self.backend.request(Req::Suggest { query: q, round: self.suggest_round });
+                self.backend.request(Req::Suggest {
+                    query: q,
+                    round: self.suggest_round,
+                });
             }
         }
     }
@@ -135,7 +209,9 @@ impl App {
     /// The entry a click makes: the item itself, with the artwork it was shown with.
     fn search_click_entry(&self, a: &Action) -> Option<super::RecentSearch> {
         let r = self.search.as_ref()?;
-        let best = |thumbs: &[crate::model::Thumb]| thumbs.iter().max_by_key(|t| t.width).map(|t| t.url.clone());
+        let best = |thumbs: &[crate::model::Thumb]| {
+            thumbs.iter().max_by_key(|t| t.width).map(|t| t.url.clone())
+        };
         let song = |t: &Track| {
             Some(super::RecentSearch {
                 query: r.query.clone(),
@@ -147,7 +223,12 @@ impl App {
             })
         };
         let card = |target: &crate::model::Target| {
-            let c = r.artists.iter().chain(&r.albums).chain(&r.playlists).find(|c| c.target == *target)?;
+            let c = r
+                .artists
+                .iter()
+                .chain(&r.albums)
+                .chain(&r.playlists)
+                .find(|c| c.target == *target)?;
             Some(super::RecentSearch {
                 query: r.query.clone(),
                 target: Some(target.clone()),
@@ -170,11 +251,14 @@ impl App {
         if !self.search_pending || !matches!(self.page, Page::Search(_)) {
             return;
         }
-        let Some(entry) = self.search_click_entry(a) else { return };
+        let Some(entry) = self.search_click_entry(a) else {
+            return;
+        };
         self.search_pending = false;
         // One entry per thing; a bare query left by an older version goes with it.
         self.recent_searches.retain(|s| {
-            s.target.as_ref() != entry.target.as_ref() && !(s.target.is_none() && s.query.eq_ignore_ascii_case(&entry.query))
+            s.target.as_ref() != entry.target.as_ref()
+                && !(s.target.is_none() && s.query.eq_ignore_ascii_case(&entry.query))
         });
         self.recent_searches.insert(0, entry);
         self.recent_searches.truncate(8);
@@ -193,6 +277,18 @@ impl App {
             Resp::Explore(e) => {
                 self.explore = Some(e);
                 self.loading = false;
+            }
+            Resp::VideoSearch {
+                query,
+                videos,
+                error,
+            } => {
+                if self.video_pending_query.as_deref() == Some(query.as_str()) {
+                    self.video_pending_query = None;
+                    self.video_results_query = Some(query);
+                    self.video_results = videos;
+                    self.video_search_error = error;
+                }
             }
             Resp::Search(r) => {
                 if self.smoke.as_ref() == Some(&r.query) {
@@ -213,7 +309,11 @@ impl App {
                     self.suggest_due = Some(now);
                 }
             }
-            Resp::Suggest { query, round, terms } => {
+            Resp::Suggest {
+                query,
+                round,
+                terms,
+            } => {
                 if round == self.suggest_round && self.forgets_pending == 0 {
                     // Keep late answers for backspacing/revisiting, but never display
                     // an answer for a query other than the one currently in the box.
@@ -229,7 +329,13 @@ impl App {
                 }
             }
             Resp::Collection { load, c, more } => self.collection_in(load, c, more),
-            Resp::CollectionMore { id, load, tracks, set_ids, more } => self.collection_more(id, load, tracks, set_ids, more),
+            Resp::CollectionMore {
+                id,
+                load,
+                tracks,
+                set_ids,
+                more,
+            } => self.collection_more(id, load, tracks, set_ids, more),
             Resp::Artist(a) => {
                 // A slow answer for an artist left meanwhile doesn't replace the one on screen.
                 if matches!(&self.page, Page::Artist(id) if *id != a.id) {
@@ -240,7 +346,10 @@ impl App {
                 }
                 let apple_key = format!("artist:{}", a.id);
                 let answered = self.apple_artists.get(&a.id).is_some_and(Option::is_some);
-                let cooling = self.apple_missed.get(&apple_key).is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(120));
+                let cooling = self
+                    .apple_missed
+                    .get(&apple_key)
+                    .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(120));
                 if !answered && !cooling {
                     let id = a.id.clone();
                     let name = a.name.clone();
@@ -254,10 +363,19 @@ impl App {
                 // A half that didn't load keeps what was shown (or last launch's sidebar),
                 // rather than emptying it.
                 if l.playlists_failed {
-                    l.playlists = self.library.as_ref().map(|o| o.playlists.clone()).or_else(|| self.sidebar_cache.clone()).unwrap_or_default();
+                    l.playlists = self
+                        .library
+                        .as_ref()
+                        .map(|o| o.playlists.clone())
+                        .or_else(|| self.sidebar_cache.clone())
+                        .unwrap_or_default();
                 }
                 if l.albums_failed {
-                    l.albums = self.library.as_ref().map(|o| o.albums.clone()).unwrap_or_default();
+                    l.albums = self
+                        .library
+                        .as_ref()
+                        .map(|o| o.albums.clone())
+                        .unwrap_or_default();
                 }
                 self.library = Some(l);
                 self.loading = false;
@@ -277,9 +395,18 @@ impl App {
                 self.toast(format!("Downloaded \u{201c}{title}\u{201d}"));
             }
             Resp::Uploaded { done, failed } => {
-                let songs = |n: usize| if n == 1 { "1 song".to_owned() } else { format!("{n} songs") };
+                let songs = |n: usize| {
+                    if n == 1 {
+                        "1 song".to_owned()
+                    } else {
+                        format!("{n} songs")
+                    }
+                };
                 self.toast(match (done, failed.len()) {
-                    (_, 0) => format!("Uploaded {}. It can take a minute for YouTube Music to process them.", songs(done)),
+                    (_, 0) => format!(
+                        "Uploaded {}. It can take a minute for YouTube Music to process them.",
+                        songs(done)
+                    ),
                     (0, _) => format!("Upload failed: {}", failed.join(", ")),
                     _ => format!("Uploaded {}; failed: {}", songs(done), failed.join(", ")),
                 });
@@ -288,13 +415,32 @@ impl App {
                 if self.shown().is_some_and(|t| t.id == video_id) {
                     let available = self.lyric_prefs.available(&lyrics);
                     let shown = self.lyric_prefs.choose(&video_id, &lyrics);
-                    let missing: Vec<&str> = self.lyric_prefs.order.iter().filter(|(p, on)| *on && !available.contains(p)).map(|(p, _)| p.key()).collect();
+                    let missing: Vec<&str> = self
+                        .lyric_prefs
+                        .order
+                        .iter()
+                        .filter(|(p, on)| *on && !available.contains(p))
+                        .map(|(p, _)| p.key())
+                        .collect();
                     log::info!(
-                        "lyrics: showing {} ({}/{}); available: {}; no lyrics from: {}",
+                        "lyrics: showing {} ({}/{}); status: {}; available: {}; no lyrics from: {}",
                         shown.map_or("nothing", |p| p.key()),
-                        shown.and_then(|p| available.iter().position(|x| *x == p)).map_or(0, |i| i + 1),
+                        shown
+                            .and_then(|p| available.iter().position(|x| *x == p))
+                            .map_or(0, |i| i + 1),
                         available.len(),
-                        available.iter().map(|p| p.key()).collect::<Vec<_>>().join(", "),
+                        if shown.is_some() {
+                            "available"
+                        } else if lyrics.instrumental {
+                            "instrumental"
+                        } else {
+                            "unavailable"
+                        },
+                        available
+                            .iter()
+                            .map(|p| p.key())
+                            .collect::<Vec<_>>()
+                            .join(", "),
                         missing.join(", ")
                     );
                     self.lyrics = Some((video_id, lyrics));
@@ -306,13 +452,32 @@ impl App {
                     self.segments = Some((video_id, segments));
                 }
             }
-            Resp::LyricsExtras { video_id, source, target, extras } => {
+            Resp::LyricsExtras {
+                video_id,
+                source,
+                target,
+                extras,
+            } => {
                 if self.shown().is_some_and(|t| t.id == video_id) {
                     self.lyrics_extras = Some((video_id, source, target, extras));
                 }
             }
             Resp::Art { key, art } => {
-                if self.mix_hold().is_none() && self.current_id() == Some(key.as_str()) {
+                // COMMANDZTAIN_VIDEO_THEME_V1: video thumbnails use the SAME
+                // 64px blurred shader palette as songs, with stale-result protection.
+                if key.starts_with("cz-video:") {
+                    #[cfg(windows)]
+                    if self.video_active && self.video_art_key.as_deref() == Some(key.as_str()) {
+                        self.accent = art.accent;
+                        if let Some(bg) = &self.bg {
+                            bg.set_art(art);
+                        }
+                        self.art_changed = now;
+                    }
+                } else if !self.video_active
+                    && self.mix_hold().is_none()
+                    && self.current_id() == Some(key.as_str())
+                {
                     self.accent = art.accent;
                     if let Some(bg) = &self.bg {
                         bg.set_art(art);
@@ -342,7 +507,8 @@ impl App {
                 match signature {
                     Some(s) => {
                         self.signature_missed.remove(&key);
-                        self.signature_images.insert(key, (s.width, s.height, s.rgba));
+                        self.signature_images
+                            .insert(key, (s.width, s.height, s.rgba));
                     }
                     None => {
                         self.signature_missed.insert(key, std::time::Instant::now());
@@ -384,7 +550,9 @@ impl App {
                 }
             }
             Resp::Liked { video_id, like } => {
-                self.lists.edits.confirm_likes(std::slice::from_ref(&video_id), &[]);
+                self.lists
+                    .edits
+                    .confirm_likes(std::slice::from_ref(&video_id), &[]);
                 if like {
                     self.liked.insert(video_id);
                 }
@@ -397,25 +565,50 @@ impl App {
                         && picks.iter().any(|t| t.id == seed)
                     {
                         h.picks_expanded = true;
-                        let mut seen: HashSet<String> = picks.iter().map(|t| t.id.clone()).collect();
-                        picks.extend(tracks.into_iter().filter(|t| seen.insert(t.id.clone())).take(24));
+                        let mut seen: HashSet<String> =
+                            picks.iter().map(|t| t.id.clone()).collect();
+                        picks.extend(
+                            tracks
+                                .into_iter()
+                                .filter(|t| seen.insert(t.id.clone()))
+                                .take(24),
+                        );
                     }
                 }
             }
-            Resp::LikeProgress { taken, done, total, like } => {
+            Resp::LikeProgress {
+                taken,
+                done,
+                total,
+                like,
+            } => {
                 if !like {
-                    let tracks: Vec<Track> = taken.iter().filter_map(|id| self.unliking.remove(id)).collect();
+                    let tracks: Vec<Track> = taken
+                        .iter()
+                        .filter_map(|id| self.unliking.remove(id))
+                        .collect();
                     self.set_liked(&tracks, false);
                 }
                 if done == 0 {
                     // A Spotify transfer is adding to Liked Music (maybe paused): this waits for it.
                     self.toast("Waiting for the transfer to finish adding to Liked Music…");
                 } else if total > 1 && done < total {
-                    let note = if self.backend.api().limited() { " (YouTube Music is limiting requests; waiting)" } else { "" };
-                    self.toast(format!("{} {done} of {total} songs…{note}", if like { "Liking" } else { "Removing likes:" }));
+                    let note = if self.backend.api().limited() {
+                        " (YouTube Music is limiting requests; waiting)"
+                    } else {
+                        ""
+                    };
+                    self.toast(format!(
+                        "{} {done} of {total} songs…{note}",
+                        if like { "Liking" } else { "Removing likes:" }
+                    ));
                 }
             }
-            Resp::LikedMany { video_ids, failed, like } => self.on_liked_many(video_ids, failed, like),
+            Resp::LikedMany {
+                video_ids,
+                failed,
+                like,
+            } => self.on_liked_many(video_ids, failed, like),
             Resp::PlaylistCreated { id, songs } => {
                 self.request_library();
                 self.toast(match songs {
@@ -434,7 +627,11 @@ impl App {
                     *busy = false;
                 }
             }
-            Resp::PlayingAs { generation, listed, song } => {
+            Resp::PlayingAs {
+                generation,
+                listed,
+                song,
+            } => {
                 // For the track it was looked up for: joining a jam swaps the queue without a new play.
                 if generation == self.generation
                     && self.current_id() == Some(listed.as_str())
@@ -443,8 +640,20 @@ impl App {
                     let shown = match song {
                         // The song keeps the listed track's album and art when it has none.
                         Some(song) => {
-                            let song = Track { album: song.album.or(track.album.clone()), thumbs: if song.thumbs.is_empty() { track.thumbs.clone() } else { song.thumbs }, ..song };
-                            self.playing_as = Some(PlayingAs { generation, listed: track.id.clone(), song: song.clone() });
+                            let song = Track {
+                                album: song.album.or(track.album.clone()),
+                                thumbs: if song.thumbs.is_empty() {
+                                    track.thumbs.clone()
+                                } else {
+                                    song.thumbs
+                                },
+                                ..song
+                            };
+                            self.playing_as = Some(PlayingAs {
+                                generation,
+                                listed: track.id.clone(),
+                                song: song.clone(),
+                            });
                             song
                         }
                         None => {
@@ -463,15 +672,21 @@ impl App {
                 }
             }
             Resp::PlayError { generation, msg } => self.on_play_error(generation, msg),
-            Resp::AudioInfo { generation, info } => {
+            Resp::AudioInfo {
+                generation,
+                info,
+                fresh_quality,
+            } => {
                 // The stream that answered may already have been skipped past.
                 if generation == self.generation {
+                    if fresh_quality {
+                        self.toast(if info.lossless() || info.atmos {
+                            "Fresh stream opened: lossless or Atmos source reported."
+                        } else {
+                            "Higher quality not resolved; using available audio."
+                        });
+                    }
                     self.audio_info = Some((generation, info));
-                }
-            }
-            Resp::StreamStats { generation, stats } => {
-                if generation == self.generation {
-                    self.stream_stats = Some((generation, stats));
                 }
             }
             Resp::ServerQueue(q) => self.adopt_server_queue(q),
@@ -480,14 +695,25 @@ impl App {
                 self.account_avatar = photo.or(self.account_avatar.take());
             }
             Resp::Channels(c) => self.channels = Some(c),
-            Resp::SwitchedChannel { page_id, epoch, error } => {
-                let name = self.switching_to.take().unwrap_or_else(|| "another channel".to_owned());
+            Resp::SwitchedChannel {
+                page_id,
+                epoch,
+                error,
+            } => {
+                let name = self
+                    .switching_to
+                    .take()
+                    .unwrap_or_else(|| "another channel".to_owned());
                 match error {
                     Some(e) => self.toast(e),
                     None => {
                         // Everything reloads as after signing in, but it's the same sign-in
                         // with the same channels: only which one is used changed.
-                        let channels = self.channels.take().map(|c| crate::backend::Channels { current: page_id, epoch, ..c });
+                        let channels = self.channels.take().map(|c| crate::backend::Channels {
+                            current: page_id,
+                            epoch,
+                            ..c
+                        });
                         let asked = self.channels_asked;
                         self.on_resp(Resp::LoggedIn(true), now);
                         (self.channels, self.channels_asked) = (channels, asked);
@@ -504,12 +730,20 @@ impl App {
     fn on_home(&mut self, page: HomePage) {
         // Until the account menu answers (Req::Account).
         if self.account_avatar.is_none() {
-            self.account_avatar = page.shelves.iter().find(|s| s.title == "Listen again").and_then(|s| s.strap_thumb.clone());
+            self.account_avatar = page
+                .shelves
+                .iter()
+                .find(|s| s.title == "Listen again")
+                .and_then(|s| s.strap_thumb.clone());
         }
         let mut chips = page.chips;
         // The feed marks the active mood itself; keep the bar when it doesn't send chips.
         if chips.is_empty() {
-            chips = self.home.as_ref().map(|h| h.chips.clone()).unwrap_or_default();
+            chips = self
+                .home
+                .as_ref()
+                .map(|h| h.chips.clone())
+                .unwrap_or_default();
         }
         self.home = Some(HomeState {
             chips,
@@ -530,22 +764,37 @@ impl App {
     fn on_liked_many(&mut self, video_ids: Vec<String>, failed: Vec<String>, like: bool) {
         // Any left (a retry took them) leave the list now.
         if !like {
-            let rest: Vec<Track> = video_ids.iter().filter_map(|id| self.unliking.remove(id)).collect();
+            let rest: Vec<Track> = video_ids
+                .iter()
+                .filter_map(|id| self.unliking.remove(id))
+                .collect();
             self.set_liked(&rest, false);
             for id in &failed {
                 self.unliking.remove(id);
             }
         }
-        log::debug!("like={like} answered: {} taken, {} refused {:?}", video_ids.len(), failed.len(), failed.iter().take(5).collect::<Vec<_>>());
+        log::debug!(
+            "like={like} answered: {} taken, {} refused {:?}",
+            video_ids.len(),
+            failed.len(),
+            failed.iter().take(5).collect::<Vec<_>>()
+        );
         self.lists.edits.confirm_likes(&video_ids, &failed);
         // The refused ones come back as they were with a reload.
         if !failed.is_empty() {
             self.request_liked(true);
         }
         let count = video_ids.len();
-        let mut msg = format!("{} {count} {}", if like { "Liked" } else { "Removed like from" }, if count == 1 { "song" } else { "songs" });
+        let mut msg = format!(
+            "{} {count} {}",
+            if like { "Liked" } else { "Removed like from" },
+            if count == 1 { "song" } else { "songs" }
+        );
         if count == 0 {
-            msg = format!("YouTube Music refused all {} songs; try again in a while", failed.len());
+            msg = format!(
+                "YouTube Music refused all {} songs; try again in a while",
+                failed.len()
+            );
         } else if !failed.is_empty() {
             msg += &format!("; YouTube Music refused {}", failed.len());
         }
@@ -583,35 +832,37 @@ impl App {
         self.toast(message);
     }
 
-    /// A song couldn't play: skip it, or stop when skipping can't help.
+    /// A song couldn't start: keep the selected track and permit explicit retry/Next.
     fn on_play_error(&mut self, generation: u64, msg: String) {
         if generation == self.generation {
             self.buffering = false;
+            self.pending_mix = None;
             if self.mix_from.take().is_some() {
-                self.pending_mix = None;
-                self.audio.send(AudioCmd::Stop);
                 self.release_mix();
             }
+            // Invalidate late decoder/Finished events belonging to the failed attempt.
+            self.generation += 1;
+            self.audio
+                .status
+                .wanted_gen
+                .store(self.generation, std::sync::atomic::Ordering::Relaxed);
+            self.audio.send(AudioCmd::Stop);
+            self.skip_streak = 0;
+            self.resume_at = Some(std::time::Duration::ZERO);
+            self.resume_counts = false;
             let title = self.current().map(|t| t.title.clone()).unwrap_or_default();
             let reason = if msg.contains("age-restricted") || msg.contains("confirm your age") {
                 "it's age-restricted".to_owned()
             } else {
                 msg
             };
-            let has_next = !self.queue.at_end() && self.queue.index.is_some();
-            // Skipping can't help when the account is the problem: the rest of
-            // an album like this needs it too. Stop on the song instead.
+            // Avoid showing raw backend errors (which may contain private stream URLs).
             if let Some(why) = account_block(&reason, self.logged_in) {
-                self.skip_streak = 0;
                 self.toast(why.replace("{title}", &title));
-            } else if has_next && self.skip_streak < MAX_SKIPS {
-                // Don't stall the queue on one unplayable song.
-                self.skip_streak += 1;
-                self.toast(format!("Skipped \"{title}\": {reason}"));
-                self.next();
             } else {
-                self.skip_streak = 0;
-                self.toast(format!("Can't play \"{title}\": {reason}"));
+                self.toast(format!(
+                    "Can't play \"{title}\". Press Play to retry or Next to skip."
+                ));
             }
         }
     }
@@ -642,6 +893,10 @@ impl App {
         self.lists.edits = Default::default();
         self.liked.clear();
         self.unliking.clear();
+
+        // Restore only if the cached identity
+        // matches the newly active session.
+        self.restore_liked_cache();
         self.queue.fill = None;
         self.play_pending = None;
         if self.page_list().is_some() {
@@ -680,9 +935,6 @@ impl App {
     }
 }
 
-/// Unplayable songs skipped in a row before playback stops.
-const MAX_SKIPS: u32 = 3;
-
 /// When a song failed because of the account (Premium-only, or needs signing in),
 /// the message to show instead of skipping: the rest of an album like that fails the
 /// same way.
@@ -705,7 +957,13 @@ mod account_block_tests {
     fn account_errors_stop_instead_of_skipping() {
         assert!(account_block("sign in to play this song", false).is_some());
         assert!(account_block("sign in to play this song", true).is_none());
-        assert!(account_block("This video is only available to Music Premium members", true).is_some());
+        assert!(
+            account_block(
+                "This video is only available to Music Premium members",
+                true
+            )
+            .is_some()
+        );
         assert!(account_block("decode: end of stream", false).is_none());
     }
 }

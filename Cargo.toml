@@ -1,12 +1,13 @@
 [package]
-name = "bitchord"
-version = "2.0.0"
+name = "bitchord-commandztain"
+version = "2.5.1"
 edition = "2024"
 license = "GPL-3.0-only"
-repository = "https://github.com/jackychan4891/BitChord-PC-Continued"
+repository = "https://github.com/Unknown-CommandZtain/BitChord-PC-CommandZtain"
 description = "Native BitChord client"
 
 [dependencies]
+ron = "=0.12.2"
 anyhow = "1.0.104"
 base64 = "0.22.1"
 bytes = "1.12.1"
@@ -27,17 +28,22 @@ memmap2 = "0.9.11"
 raw-window-handle = "0.6"
 reqwest = { version = "0.12", default-features = false, features = ["default-tls", "gzip", "json", "socks"] }
 rodio = { version = "0.22.2", default-features = false, features = ["playback", "symphonia-aac", "symphonia-isomp4", "symphonia-flac", "symphonia-alac", "symphonia-wav", "symphonia-mp3", "symphonia-vorbis"] }
+# Optional DSP enabled only when playback effects differ from 1x/0st.
+# Bundled C++ avoids requiring users to install a separate SoundTouch DLL.
+soundtouch = { version = "=0.5.4", features = ["bundled"] }
 rquickjs = "0.14.0"
 roxmltree = "0.21.1"
 serde = { version = "1.0.229", features = ["derive"] }
 skrifa = "0.44.0"
 sha1 = "0.10.7"
 sha2 = "0.10.9"
+getrandom = "0.3"
 hmac = "0.12.1"
 serde_json = "1.0.151"
 souvlaki = "0.8.3"
 tao = "0.37.1"
 tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio-native-tls = "0.3.1"
 wry = "0.57.0"
 rfd = "0.17.2"
 tray-icon = "0.26.1"
@@ -55,9 +61,7 @@ unicode-bidi = "0.3"
 [target.'cfg(windows)'.dependencies]
 # Windows Credential Manager, for the Google and Spotify sign-ins.
 keyring = { version = "3.6.3", features = ["windows-native"] }
-# WASAPI exclusive output for bit-perfect playback (bitperfect.rs).
-wasapi = "0.27.0"
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Media_MediaFoundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Registry", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Media_MediaFoundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_Registry", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The Secret Service (GNOME Keyring, KWallet) for the sign-ins.
@@ -87,3 +91,7 @@ opt-level = 2
 
 [build-dependencies]
 winresource = "0.1.31"
+
+[patch.crates-io]
+soundtouch = { path = "third_party/soundtouch/soundtouch-0.5.4" }
+soundtouch-ffi = { path = "third_party/soundtouch/soundtouch-ffi-0.4.1" }

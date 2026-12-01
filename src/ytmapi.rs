@@ -72,7 +72,9 @@ impl std::error::Error for Unavailable {}
 impl Api {
     pub fn new(data_dir: &Path) -> Self {
         let file = data_dir.join("ytmapi.json");
-        let web = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Web>(&b).ok());
+        let web = std::fs::read(&file)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Web>(&b).ok());
         Self {
             file,
             web: tokio::sync::Mutex::new(web),
@@ -128,7 +130,9 @@ impl Api {
     /// Fetch fresh session cookies, as an open YouTube tab does. Fails with
     /// [`webmusic::Revoked`] when Google has signed the session out.
     pub async fn rotate(&self) -> anyhow::Result<()> {
-        let Some(account) = self.account() else { return Ok(()) };
+        let Some(account) = self.account() else {
+            return Ok(());
+        };
         // Not twice within a minute (the session check right after the 10-minute one):
         // Google answers that with 429, as Gemini-API notes, and the cookies are fresh.
         let now = now_ms();
@@ -146,7 +150,9 @@ impl Api {
     /// Take in the cookies Google replaced while answering requests made outside the API
     /// (the Premium check, the web player).
     fn take_in_replaced(&self) {
-        let Some(account) = self.account() else { return };
+        let Some(account) = self.account() else {
+            return;
+        };
         let lines = account.take_replaced();
         if !lines.is_empty() {
             self.keep(&account, lines.iter().map(String::as_str));
@@ -155,7 +161,9 @@ impl Api {
 
     /// Fill in the signed-in browser's visitor ID for a session from before it was kept.
     pub async fn ensure_visitor(&self) {
-        let Some(account) = self.account().filter(|a| a.visitor_data.is_none()) else { return };
+        let Some(account) = self.account().filter(|a| a.visitor_data.is_none()) else {
+            return;
+        };
         match self.session_from_cookie(&account.cookie).await {
             Ok(fresh) => {
                 let mut slot = self.account.write().unwrap();
@@ -196,7 +204,10 @@ impl Api {
         let ms = 5_000 << (n - RUN).min(3);
         let until = now_ms() + ms;
         if self.paused_until.fetch_max(until, Relaxed) < until {
-            log::info!("{endpoint}: YouTube Music is limiting this account's requests; pausing them for {} s", ms / 1000);
+            log::info!(
+                "{endpoint}: YouTube Music is limiting this account's requests; pausing them for {} s",
+                ms / 1000
+            );
         }
     }
 
@@ -209,7 +220,13 @@ impl Api {
     pub fn keep<'a>(&self, used: &Session, set_cookies: impl IntoIterator<Item = &'a str>) {
         let mut slot = self.account.write().unwrap();
         // Onto the current session: another request may have updated it meanwhile.
-        let Some(new) = slot.as_ref().filter(|s| s.same_login(used)).and_then(|s| s.updated(set_cookies)) else { return };
+        let Some(new) = slot
+            .as_ref()
+            .filter(|s| s.same_login(used))
+            .and_then(|s| s.updated(set_cookies))
+        else {
+            return;
+        };
         // Saved before the lock goes, so saves land in the order the session changed.
         if let Some(dir) = self.file.parent() {
             new.save(dir);
@@ -223,22 +240,32 @@ impl Api {
         let mut slot = self.web.lock().await;
         let now = now_secs();
         // Tor changes exit every ten minutes or so, so check about as often there.
-        let refresh = if crate::proxy::can_switch_exit() { 9 * 60 } else { REFRESH.as_secs() };
+        let refresh = if crate::proxy::can_switch_exit() {
+            9 * 60
+        } else {
+            REFRESH.as_secs()
+        };
         let unchecked = crate::proxy::active().resolve().is_some() && !self.checked.load(Relaxed);
-        let stale = unchecked || slot.as_ref().is_none_or(|w| fresh || now.saturating_sub(w.at) > refresh || w.visitor_data.is_empty());
+        let stale = unchecked
+            || slot.as_ref().is_none_or(|w| {
+                fresh || now.saturating_sub(w.at) > refresh || w.visitor_data.is_empty()
+            });
         let backing_off = now.saturating_sub(self.failed_at.load(Relaxed)) < 30;
         if stale && !(backing_off && !unchecked) {
             let mut switched = false;
             loop {
                 match self.read_web().await {
                     Ok(w) => {
-                        let _ = std::fs::write(&self.file, serde_json::to_vec(&w).unwrap_or_default());
+                        let _ =
+                            std::fs::write(&self.file, serde_json::to_vec(&w).unwrap_or_default());
                         *slot = Some(w);
                         self.unavailable.store(false, Relaxed);
                     }
                     Err(e) if e.is::<Unavailable>() => {
                         // Once per check: a working exit that fails again right away won't be fixed by more.
-                        if !std::mem::replace(&mut switched, true) && crate::proxy::new_circuit(offered_through).await {
+                        if !std::mem::replace(&mut switched, true)
+                            && crate::proxy::new_circuit(offered_through).await
+                        {
                             continue;
                         }
                         log::warn!("{e}");
@@ -253,7 +280,10 @@ impl Api {
             }
             self.checked.store(true, Relaxed);
         }
-        slot.clone().unwrap_or_else(|| Web { version: FALLBACK_VERSION.into(), ..Default::default() })
+        slot.clone().unwrap_or_else(|| Web {
+            version: FALLBACK_VERSION.into(),
+            ..Default::default()
+        })
     }
 
     async fn read_web(&self) -> anyhow::Result<Web> {
@@ -267,7 +297,12 @@ impl Api {
             .error_for_status()?;
         // The visitor ID also arrives as a cookie; the page's ytcfg has it too.
         let cookie = resp.headers().get_all("set-cookie").iter().find_map(|c| {
-            let v = c.to_str().ok()?.strip_prefix("__Secure-YEC=")?.split(';').next()?;
+            let v = c
+                .to_str()
+                .ok()?
+                .strip_prefix("__Secure-YEC=")?
+                .split(';')
+                .next()?;
             (!v.is_empty()).then(|| v.to_owned())
         });
         let html = resp.text().await?;
@@ -283,13 +318,20 @@ impl Api {
             .unwrap_or(FALLBACK_VERSION)
             .to_owned();
         log::info!("music.youtube.com client {version}");
-        Ok(Web { version, visitor_data, at: now_secs() })
+        Ok(Web {
+            version,
+            visitor_data,
+            at: now_secs(),
+        })
     }
 
     /// An anonymous visitor ID (the visionOS player needs one too).
     pub async fn visitor_data(&self, fresh: bool) -> anyhow::Result<String> {
         let w = self.web(fresh).await;
-        anyhow::ensure!(!w.visitor_data.is_empty(), "couldn't get a YouTube visitor ID");
+        anyhow::ensure!(
+            !w.visitor_data.is_empty(),
+            "couldn't get a YouTube visitor ID"
+        );
         Ok(w.visitor_data)
     }
 
@@ -297,29 +339,54 @@ impl Api {
     /// there is one; otherwise anonymously as the visitor.
     pub async fn call(&self, endpoint: &str, body: Value, auth: bool) -> anyhow::Result<Value> {
         let account = if auth { self.account() } else { None };
-        match self.call_once(endpoint, &body, account.as_deref(), false).await {
-            Err(e) if account.is_none() && is_retryable(&e) => self.retry_anonymous(endpoint, &body, e).await,
-            Err(e) if account.is_some() && is_refused(&e) => self.retry_signed_in(endpoint, &body, account.as_deref(), e).await,
+        match self
+            .call_once(endpoint, &body, account.as_deref(), false)
+            .await
+        {
+            Err(e) if account.is_none() && is_retryable(&e) => {
+                self.retry_anonymous(endpoint, &body, e).await
+            }
+            Err(e) if account.is_some() && is_refused(&e) => {
+                self.retry_signed_in(endpoint, &body, account.as_deref(), e)
+                    .await
+            }
             r => r,
         }
     }
 
     /// Like `call`, but a signed-in account is required.
     pub async fn call_signed_in(&self, endpoint: &str, body: Value) -> anyhow::Result<Value> {
-        let account = self.account().ok_or_else(|| anyhow::anyhow!("sign in first"))?;
+        let account = self
+            .account()
+            .ok_or_else(|| anyhow::anyhow!("sign in first"))?;
         self.call_as(endpoint, body, &account).await
     }
 
     /// Like `call_signed_in`, as the Google account's own channel whichever channel the
     /// app acts as.
-    pub async fn call_as_google_account(&self, endpoint: &str, body: Value) -> anyhow::Result<Value> {
-        let account = self.account().ok_or_else(|| anyhow::anyhow!("sign in first"))?;
-        self.call_as(endpoint, body, &account.on_channel(None)).await
+    pub async fn call_as_google_account(
+        &self,
+        endpoint: &str,
+        body: Value,
+    ) -> anyhow::Result<Value> {
+        let account = self
+            .account()
+            .ok_or_else(|| anyhow::anyhow!("sign in first"))?;
+        self.call_as(endpoint, body, &account.on_channel(None))
+            .await
     }
 
-    async fn call_as(&self, endpoint: &str, body: Value, account: &Session) -> anyhow::Result<Value> {
+    async fn call_as(
+        &self,
+        endpoint: &str,
+        body: Value,
+        account: &Session,
+    ) -> anyhow::Result<Value> {
         match self.call_once(endpoint, &body, Some(account), false).await {
-            Err(e) if is_refused(&e) => self.retry_signed_in(endpoint, &body, Some(account), e).await,
+            Err(e) if is_refused(&e) => {
+                self.retry_signed_in(endpoint, &body, Some(account), e)
+                    .await
+            }
             r => r,
         }
     }
@@ -329,10 +396,19 @@ impl Api {
     /// another sign-in since has other channels. The new epoch.
     pub fn switch_channel(&self, page_id: Option<String>, epoch: u64) -> anyhow::Result<u64> {
         let mut slot = self.account.write().unwrap();
-        anyhow::ensure!(self.epoch() == epoch, "The account changed meanwhile; pick the channel again");
-        let next = slot.as_ref().ok_or_else(|| anyhow::anyhow!("sign in first"))?.on_channel(page_id);
+        anyhow::ensure!(
+            self.epoch() == epoch,
+            "The account changed meanwhile; pick the channel again"
+        );
+        let next = slot
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("sign in first"))?
+            .on_channel(page_id);
         // Not switched unless it's kept: the next launch would be on the old channel.
-        anyhow::ensure!(self.file.parent().is_some_and(|dir| next.save(dir)), "Couldn't save the channel choice");
+        anyhow::ensure!(
+            self.file.parent().is_some_and(|dir| next.save(dir)),
+            "Couldn't save the channel choice"
+        );
         *slot = Some(Arc::new(next));
         Ok(self.epoch.fetch_add(1, Relaxed) + 1)
     }
@@ -343,12 +419,26 @@ impl Api {
     /// fresh visitor ID and client version only when the request itself looks stale
     /// (400) or for the last try. Reading the page (about 1 MB, one at a time) for every
     /// refusal held a whole transfer up.
-    async fn retry_anonymous(&self, endpoint: &str, body: &Value, e: anyhow::Error) -> anyhow::Result<Value> {
+    async fn retry_anonymous(
+        &self,
+        endpoint: &str,
+        body: &Value,
+        e: anyhow::Error,
+    ) -> anyhow::Result<Value> {
         let mut last = e;
         for (i, wait) in [500, 1_500, 3_000].into_iter().enumerate() {
-            let stale = last.downcast_ref::<ApiError>().is_some_and(|a| a.status == 400);
+            let stale = last
+                .downcast_ref::<ApiError>()
+                .is_some_and(|a| a.status == 400);
             let fresh = stale || i == 2;
-            log::debug!("{endpoint}: {last:#}; trying again{}", if fresh { " with a fresh visitor ID" } else { "" });
+            log::debug!(
+                "{endpoint}: {last:#}; trying again{}",
+                if fresh {
+                    " with a fresh visitor ID"
+                } else {
+                    ""
+                }
+            );
             tokio::time::sleep(Duration::from_millis(wait + now_ms() % 300)).await;
             match self.call_once(endpoint, body, None, fresh).await {
                 Err(e) if is_retryable(&e) => last = e,
@@ -362,10 +452,16 @@ impl Api {
     /// later. A refused request changed nothing, so it's safe to send again: up to three
     /// more times, 0.7, 2 and 4 s apart (a little jitter so parallel ones don't line up),
     /// as yt-dlp retries; longer only if they're all being refused (`refused`).
-    async fn retry_signed_in(&self, endpoint: &str, body: &Value, account: Option<&Session>, e: anyhow::Error) -> anyhow::Result<Value> {
+    async fn retry_signed_in(
+        &self,
+        endpoint: &str,
+        body: &Value,
+        account: Option<&Session>,
+        e: anyhow::Error,
+    ) -> anyhow::Result<Value> {
         let mut last = e;
         for wait in [700, 2_000, 4_000] {
-            log::debug!("{endpoint}: {last:#}; trying again");
+            log::debug!("signed-in API retry: {}", safe_report_error(&last));
             tokio::time::sleep(Duration::from_millis(wait + now_ms() % 300)).await;
             match self.call_once(endpoint, body, account, false).await {
                 Err(e) if is_refused(&e) => last = e,
@@ -375,7 +471,13 @@ impl Api {
         Err(last)
     }
 
-    async fn call_once(&self, endpoint: &str, body: &Value, account: Option<&Session>, fresh: bool) -> anyhow::Result<Value> {
+    async fn call_once(
+        &self,
+        endpoint: &str,
+        body: &Value,
+        account: Option<&Session>,
+        fresh: bool,
+    ) -> anyhow::Result<Value> {
         let mut web = self.web(fresh).await;
         if account.is_some() {
             self.wait_if_paused().await;
@@ -385,7 +487,11 @@ impl Api {
         // the channel this request was made for.
         let current = account.and_then(|a| {
             let c = self.account().filter(|c| c.same_login(a))?;
-            Some(if c.channel() == a.channel() { c } else { Arc::new(c.on_channel(a.channel().map(str::to_owned))) })
+            Some(if c.channel() == a.channel() {
+                c
+            } else {
+                Arc::new(c.on_channel(a.channel().map(str::to_owned)))
+            })
         });
         let account = current.as_deref().or(account);
         // Signed in, the account's own visitor ID, as the site sends.
@@ -409,7 +515,12 @@ impl Api {
             "request": {"useSsl": true},
             "user": {"lockedSafetyMode": false},
         });
-        let mut req = crate::proxy::http()
+        let http = if account.is_some() {
+            crate::proxy::authenticated_http()?
+        } else {
+            crate::proxy::http()
+        };
+        let mut req = http
             .post(format!("{ORIGIN}/youtubei/v1/{endpoint}?prettyPrint=false"))
             .header("User-Agent", webmusic::UA)
             .header("Origin", ORIGIN)
@@ -427,7 +538,14 @@ impl Api {
         };
         let resp = req.json(&payload).send().await?;
         if let Some(a) = account {
-            self.keep(a, resp.headers().get_all("set-cookie").iter().filter_map(|c| c.to_str().ok()));
+            reject_authenticated_redirect(resp.status())?;
+            self.keep(
+                a,
+                resp.headers()
+                    .get_all("set-cookie")
+                    .iter()
+                    .filter_map(|c| c.to_str().ok()),
+            );
         }
         let status = resp.status();
         let text = resp.text().await?;
@@ -436,8 +554,13 @@ impl Api {
                 self.refusals.store(0, Relaxed);
             }
         } else {
-            let msg = serde_json::from_str::<Value>(&text).ok().and_then(|v| v["error"]["message"].as_str().map(str::to_owned));
-            let e = ApiError { status: status.as_u16(), msg: msg.unwrap_or_default() };
+            let msg = serde_json::from_str::<Value>(&text)
+                .ok()
+                .and_then(|v| v["error"]["message"].as_str().map(str::to_owned));
+            let e = ApiError {
+                status: status.as_u16(),
+                msg: msg.unwrap_or_default(),
+            };
             if account.is_some() && is_throttled(&e) {
                 self.refused(endpoint);
             }
@@ -453,8 +576,12 @@ impl Api {
 
     /// GET `url` as the signed-in account, the way the web player sends its stats pings.
     pub async fn get_signed_in(&self, url: &str, query: &[(&str, &str)]) -> anyhow::Result<()> {
-        let account = self.account().ok_or_else(|| anyhow::anyhow!("sign in first"))?;
-        let req = crate::proxy::http()
+        // Validate the server-supplied URL before attaching any account headers.
+        let url = trusted_tracking_url(url)?;
+        let account = self
+            .account()
+            .ok_or_else(|| anyhow::anyhow!("sign in first"))?;
+        let req = crate::proxy::authenticated_http()?
             .get(url)
             .query(query)
             .header("User-Agent", webmusic::UA)
@@ -463,23 +590,37 @@ impl Api {
             .header("Referer", ORIGIN)
             .timeout(Duration::from_secs(15));
         let resp = account.sign(req, ORIGIN)?.send().await?;
-        self.keep(&account, resp.headers().get_all("set-cookie").iter().filter_map(|c| c.to_str().ok()));
+        reject_authenticated_redirect(resp.status())?;
+        self.keep(
+            &account,
+            resp.headers()
+                .get_all("set-cookie")
+                .iter()
+                .filter_map(|c| c.to_str().ok()),
+        );
         resp.error_for_status()?;
         Ok(())
     }
 
     /// Check a signed-in cookie with YouTube and read which account/channel it is for.
     pub async fn session_from_cookie(&self, cookie: &str) -> anyhow::Result<Session> {
-        let resp = crate::proxy::http()
+        let resp = crate::proxy::authenticated_http()?
             .get("https://www.youtube.com/results?search_query=")
             .header("User-Agent", webmusic::UA)
             .header("Cookie", cookie)
             .timeout(Duration::from_secs(15))
             .send()
             .await?;
+        reject_authenticated_redirect(resp.status())?;
         // Checking the current session: keep what Google replaced while answering.
         if let Some(a) = self.account().filter(|a| a.cookie == cookie) {
-            self.keep(&a, resp.headers().get_all("set-cookie").iter().filter_map(|c| c.to_str().ok()));
+            self.keep(
+                &a,
+                resp.headers()
+                    .get_all("set-cookie")
+                    .iter()
+                    .filter_map(|c| c.to_str().ok()),
+            );
         }
         let html = resp.error_for_status()?.text().await?;
         anyhow::ensure!(html.contains("\"USER_SESSION_ID\":\""), NotSignedIn);
@@ -489,10 +630,140 @@ impl Api {
             let (page, user) = d.split_once("||")?;
             (!user.is_empty()).then(|| page.to_owned())
         });
-        let session_index = between(&html, "\"SESSION_INDEX\":\"", "\"").and_then(|s| s.parse().ok()).unwrap_or(0);
+        let session_index = between(&html, "\"SESSION_INDEX\":\"", "\"")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0);
         let mut session = Session::new(cookie.to_owned(), session_index, page_id);
-        session.visitor_data = between(&html, "\"VISITOR_DATA\":\"", "\"").filter(|v| !v.is_empty()).map(str::to_owned);
+        session.visitor_data = between(&html, "\"VISITOR_DATA\":\"", "\"")
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned);
         Ok(session)
+    }
+}
+
+// Playback tracking URLs are supplied by the player response, not trusted input.
+// Match parsed host and path exactly; never use string-prefix/suffix checks.
+#[derive(Debug)]
+struct TrackingDestinationRejected;
+
+impl std::fmt::Display for TrackingDestinationRejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("untrusted playback reporting destination")
+    }
+}
+impl std::error::Error for TrackingDestinationRejected {}
+
+fn trusted_tracking_url(raw: &str) -> anyhow::Result<url::Url> {
+    let u = url::Url::parse(raw).map_err(|_| TrackingDestinationRejected)?;
+    anyhow::ensure!(
+        u.scheme() == "https"
+            && matches!(
+                u.host_str(),
+                Some("s.youtube.com" | "www.youtube.com" | "music.youtube.com")
+            )
+            && u.port_or_known_default() == Some(443)
+            && u.username().is_empty()
+            && u.password().is_none()
+            && u.fragment().is_none()
+            && matches!(u.path(), "/api/stats/playback" | "/api/stats/watchtime"),
+        TrackingDestinationRejected
+    );
+    Ok(u)
+}
+
+fn reject_authenticated_redirect(status: reqwest::StatusCode) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !status.is_redirection(),
+        ApiError {
+            status: status.as_u16(),
+            msg: String::new(),
+        }
+    );
+    Ok(())
+}
+
+// Only fixed classifications and numeric codes. Never format the source error,
+// its URL, arbitrary server text or any string derived from request parameters.
+pub fn safe_report_error(e: &anyhow::Error) -> String {
+    if e.is::<TrackingDestinationRejected>() {
+        return "error_type=DESTINATION_REJECTED".into();
+    }
+    if let Some(a) = e.downcast_ref::<ApiError>() {
+        return format!("error_type=HTTP status={}", a.status);
+    }
+    if let Some(r) = e.downcast_ref::<reqwest::Error>() {
+        if let Some(status) = r.status() {
+            return format!("error_type=HTTP status={}", status.as_u16());
+        }
+        let kind = if r.is_timeout() {
+            "TIMEOUT"
+        } else if r.is_connect() {
+            "CONNECT"
+        } else if r.is_redirect() {
+            "REDIRECT"
+        } else if r.is_builder() {
+            "REQUEST_BUILD"
+        } else if r.is_decode() {
+            "DECODE"
+        } else if r.is_body() {
+            "BODY"
+        } else {
+            "REQUEST"
+        };
+        if let Some(code) = e.chain().find_map(|cause| {
+            cause
+                .downcast_ref::<std::io::Error>()
+                .and_then(|io| io.raw_os_error())
+        }) {
+            return format!("error_type={kind} os_error={code}");
+        }
+        return format!("error_type={kind}");
+    }
+    "error_type=OTHER".into()
+}
+
+#[cfg(test)]
+mod rc1_g3b_tests {
+    use super::*;
+
+    #[test]
+    fn tracking_destination_allowlist() {
+        for raw in [
+            "https://s.youtube.com/api/stats/playback?docid=example",
+            "https://www.youtube.com/api/stats/watchtime",
+            "https://music.youtube.com:443/api/stats/playback",
+        ] {
+            assert!(trusted_tracking_url(raw).is_ok());
+        }
+        for raw in [
+            "http://s.youtube.com/api/stats/playback",
+            "https://s.youtube.com.evil.example/api/stats/playback",
+            "https://evil.example/api/stats/playback",
+            "https://s.youtube.com@evil.example/api/stats/playback",
+            "https://user:secret@s.youtube.com/api/stats/playback",
+            "https://s.youtube.com:8443/api/stats/playback",
+            "https://127.0.0.1/api/stats/playback",
+            "https://s.youtube.com/other",
+            "https://s.youtube.com/api/stats/playback#fragment",
+            "not a URL",
+        ] {
+            let err = trusted_tracking_url(raw).unwrap_err();
+            assert_eq!(safe_report_error(&err), "error_type=DESTINATION_REJECTED");
+        }
+    }
+
+    #[test]
+    fn redirect_and_diagnostics_are_safe() {
+        assert!(reject_authenticated_redirect(reqwest::StatusCode::OK).is_ok());
+        let e = reject_authenticated_redirect(reqwest::StatusCode::FOUND).unwrap_err();
+        assert_eq!(safe_report_error(&e), "error_type=HTTP status=302");
+        let e = anyhow::Error::new(ApiError {
+            status: 403,
+            msg: "private server text and URL".into(),
+        });
+        assert_eq!(safe_report_error(&e), "error_type=HTTP status=403");
+        let e = anyhow::anyhow!("private URL https://example.org/?token=secret");
+        assert_eq!(safe_report_error(&e), "error_type=OTHER");
     }
 }
 
@@ -509,7 +780,9 @@ impl std::fmt::Display for NotSignedIn {
 impl std::error::Error for NotSignedIn {}
 
 fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 /// Whether YouTube answered as signed out.
@@ -533,7 +806,11 @@ impl std::fmt::Display for ApiError {
         match (self.status, self.msg.is_empty()) {
             (401, _) => f.write_str("YouTube Music signed this session out; sign in again"),
             (_, true) => write!(f, "YouTube Music returned HTTP {}", self.status),
-            (_, false) => write!(f, "YouTube Music returned HTTP {}: {}", self.status, self.msg),
+            (_, false) => write!(
+                f,
+                "YouTube Music returned HTTP {}: {}",
+                self.status, self.msg
+            ),
         }
     }
 }
@@ -543,14 +820,23 @@ impl std::error::Error for ApiError {}
 fn is_retryable(e: &anyhow::Error) -> bool {
     match e.downcast_ref::<ApiError>() {
         Some(a) => a.status == 400 || a.status == 403 || a.status == 429 || a.status >= 500,
-        None => e.downcast_ref::<reqwest::Error>().is_some_and(|r| r.is_timeout() || r.is_connect()),
+        None => e
+            .downcast_ref::<reqwest::Error>()
+            .is_some_and(|r| r.is_timeout() || r.is_connect()),
     }
 }
 
 /// Whether music.youtube.com is offered through `http`: its "not available in your
 /// area" stub is a couple of KB, so a few KB of the page tell.
 pub async fn offered_through(http: &reqwest::Client) -> bool {
-    let Ok(mut resp) = http.get(ORIGIN).header("User-Agent", webmusic::UA).header("Cookie", CONSENT).timeout(Duration::from_secs(15)).send().await else {
+    let Ok(mut resp) = http
+        .get(ORIGIN)
+        .header("User-Agent", webmusic::UA)
+        .header("Cookie", CONSENT)
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await
+    else {
         return false;
     };
     let mut head = Vec::new();
@@ -565,7 +851,9 @@ pub async fn offered_through(http: &reqwest::Client) -> bool {
 }
 
 fn now_secs() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// The text between `start` and the next `end`.
@@ -627,7 +915,11 @@ fn utc_offset_minutes() -> i32 {
     unsafe {
         let now = libc::time(std::ptr::null_mut());
         let mut tm: libc::tm = std::mem::zeroed();
-        if libc::localtime_r(&now, &mut tm).is_null() { 0 } else { (tm.tm_gmtoff / 60) as i32 }
+        if libc::localtime_r(&now, &mut tm).is_null() {
+            0
+        } else {
+            (tm.tm_gmtoff / 60) as i32
+        }
     }
 }
 
@@ -641,7 +933,10 @@ mod tests {
         for _ in 0..5 {
             api.refused("search");
         }
-        assert!(!api.limited(), "a few refusals only retry the requests refused");
+        assert!(
+            !api.limited(),
+            "a few refusals only retry the requests refused"
+        );
         api.refused("search");
         assert!(api.limited(), "a long run pauses them all");
         let wait = api.paused_until.load(Relaxed) - now_ms();
@@ -652,15 +947,27 @@ mod tests {
         }
         assert!(api.paused_until.load(Relaxed) - now_ms() <= 40_000);
         // Not permission errors.
-        assert!(!is_throttled(&ApiError { status: 403, msg: "The caller does not have permission".into() }));
-        assert!(is_throttled(&ApiError { status: 403, msg: String::new() }));
+        assert!(!is_throttled(&ApiError {
+            status: 403,
+            msg: "The caller does not have permission".into()
+        }));
+        assert!(is_throttled(&ApiError {
+            status: 403,
+            msg: String::new()
+        }));
     }
 
     #[test]
     fn between_finds_ytcfg_values() {
         let html = r#"ytcfg.set({"INNERTUBE_CLIENT_VERSION":"1.20261006.10.00","VISITOR_DATA":"Cgt4eXo%3D"});"#;
-        assert_eq!(between(html, "\"INNERTUBE_CLIENT_VERSION\":\"", "\""), Some("1.20261006.10.00"));
-        assert_eq!(between(html, "\"VISITOR_DATA\":\"", "\""), Some("Cgt4eXo%3D"));
+        assert_eq!(
+            between(html, "\"INNERTUBE_CLIENT_VERSION\":\"", "\""),
+            Some("1.20261006.10.00")
+        );
+        assert_eq!(
+            between(html, "\"VISITOR_DATA\":\"", "\""),
+            Some("Cgt4eXo%3D")
+        );
         assert_eq!(between(html, "\"MISSING\":\"", "\""), None);
     }
 }
