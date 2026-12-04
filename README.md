@@ -1,5 +1,7 @@
 ﻿# BitChord PC CommandZtain
 
+ ""Sponsor" (https://img.shields.io/badge/Sponsor-GitHub-pink?logo=githubsponsors)" (https://github.com/sponsors/Unknown-CommandZtain)
+
 A community-maintained Windows continuation of BitChord PC, developed independently for Windows desktop use.
 
 This project is not an official release of, or endorsed by, the original BitChord PC authors.
